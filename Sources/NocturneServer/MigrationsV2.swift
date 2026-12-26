@@ -2,7 +2,7 @@ import Foundation
 import FluentKit
 import FluentSQL
 
-// Tagger rewrite, phase 1 schema. Every ALTER TABLE is guarded by a column check so a
+// Tagger schema. Every ALTER TABLE is guarded by a column check so a
 // half-applied migration can be re-run safely (SQLite's ALTER TABLE ADD COLUMN is not idempotent).
 
 /// SQLite column-existence check.
@@ -50,7 +50,7 @@ struct CreateTaggerV2Tables: AsyncMigration {
             .field("error", .string)
             .create()
 
-        try await database.schema(Decision.schema)
+        try await database.schema("decisions")
             .id()
             .field("jellyfin_id", .string, .required)
             .field("run_id", .uuid)
@@ -123,7 +123,7 @@ struct CreateTaggerV2Tables: AsyncMigration {
         try await database.schema(WikidataLabel.schema).delete()
         try await database.schema(Run.schema).delete()
         try await database.schema(ApiCall.schema).delete()
-        try await database.schema(Decision.schema).delete()
+        try await database.schema("decisions").delete()
         try await database.schema(MovieEnrichment.schema).delete()
     }
 }
@@ -198,22 +198,9 @@ struct AddPlayedToMovies: AsyncMigration {
     }
 }
 
-/// The legacy `SeedMoodTags` list stopped at 34 slugs; `ha-ha-ha` and `emotional-gut-punch` were
-/// only created on first use. Inserts every taxonomy slug missing from `tags`, so a fresh install
-/// carries all 36 rows before the first film is tagged. Safe to re-run.
+/// See `SeedMoodTags`.
 struct SeedMissingMoodTags: AsyncMigration {
-    func prepare(on database: Database) async throws {
-        let taxonomy = try Taxonomy.load()
-        let existing = Set(try await Tag.query(on: database).all().map(\.slug))
-        for slug in taxonomy.buckets.keys.sorted() where !existing.contains(slug) {
-            let bucket = taxonomy.buckets[slug]!
-            let shortDescription = bucket.description
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .components(separatedBy: ". ").first.map { $0.hasSuffix(".") ? $0 : $0 + "." } ?? bucket.title
-            try await Tag(slug: slug, title: bucket.title, description: shortDescription, usageCount: 0).save(on: database)
-        }
-    }
-
+    func prepare(on database: Database) async throws {}
     func revert(on database: Database) async throws {}
 }
 
@@ -231,7 +218,7 @@ struct AddLeadTextToEnrichment: AsyncMigration {
 /// Teach: one row per film and boundary with the owner's answer.
 struct CreateTeachAnswers: AsyncMigration {
     func prepare(on database: Database) async throws {
-        try await database.schema(TeachAnswer.schema)
+        try await database.schema("teach_answers")
             .id()
             .field("jellyfin_id", .string, .required)
             .field("boundary", .string, .required)
@@ -243,6 +230,38 @@ struct CreateTeachAnswers: AsyncMigration {
     }
 
     func revert(on database: Database) async throws {
-        try await database.schema(TeachAnswer.schema).delete()
+        try await database.schema("teach_answers").delete()
+    }
+}
+
+/// Moods the owner took off a film, recovered from the spot checks already done. A later run could
+/// put those moods back, so any that returned come off again.
+struct CreateMoodRejections: AsyncMigration {
+    func prepare(on database: Database) async throws {
+        try await database.schema(MoodRejection.schema)
+            .id()
+            .field("jellyfin_id", .string, .required)
+            .field("slug", .string, .required)
+            .field("created_at", .datetime)
+            .unique(on: "jellyfin_id", "slug")
+            .create()
+
+        guard let sql = database as? SQLDatabase else { return }
+        let rows = try await TagSuggestion.query(on: database).filter(\.$kind == "verify").all()
+        var seen = Set<String>()
+        for row in rows {
+            for item in try row.items() where item.kind == "remove" && seen.insert(row.jellyfinId + "|" + item.slug).inserted {
+                let onFilm = "movie_id IN (SELECT id FROM movies WHERE jellyfin_id = \(bind: row.jellyfinId)) AND tag_id IN (SELECT id FROM tags WHERE slug = \(bind: item.slug))" as SQLQueryString
+                // The owner may have put it back by hand since; that wins.
+                let kept = try await sql.raw("SELECT 1 FROM movie_tags WHERE label_source = 'user' AND \(onFilm) LIMIT 1").first()
+                guard kept == nil else { continue }
+                try await MoodRejection(jellyfinId: row.jellyfinId, slug: item.slug).save(on: database)
+                try await sql.raw("DELETE FROM movie_tags WHERE label_source = 'auto' AND \(onFilm)").run()
+            }
+        }
+    }
+
+    func revert(on database: Database) async throws {
+        try await database.schema(MoodRejection.schema).delete()
     }
 }

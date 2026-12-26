@@ -178,14 +178,14 @@ final class JellyfinService: Sendable {
             guard let backdropTags = item.backdropImageTags, !backdropTags.isEmpty else {
                 return nil
             }
-            return "\(baseURL)/Items/\(item.id ?? "")/Images/Backdrop/0?quality=\(quality)&api_key=\(apiKey)"
+            return "\(baseURL)/Items/\(item.id ?? "")/Images/Backdrop/0?quality=\(quality)&ApiKey=\(apiKey)"
         }
 
         guard let imageTags = item.imageTags, imageTags[imageType.rawValue] != nil else {
             return nil
         }
 
-        return "\(baseURL)/Items/\(item.id ?? "")/Images/\(imageType.rawValue)?quality=\(quality)&api_key=\(apiKey)"
+        return "\(baseURL)/Items/\(item.id ?? "")/Images/\(imageType.rawValue)?quality=\(quality)&ApiKey=\(apiKey)"
     }
 
     // MARK: - Server Info

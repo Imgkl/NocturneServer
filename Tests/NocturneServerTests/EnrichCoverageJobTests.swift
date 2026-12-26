@@ -116,7 +116,13 @@ private final class FakeEnriching: Enriching, @unchecked Sendable {
             let unresolved = MovieEnrichment(jellyfinId: "d")
             let failed = MovieEnrichment(jellyfinId: "e"); failed.error = "boom"
             let model = MovieEnrichment(jellyfinId: "f"); model.source = "model"; model.unverified = true; model.plotFound = true
-            for row in [english, tamil, noPlot, unresolved, failed, model] { try await row.save(on: fluent.db()) }
+            for row in [english, tamil, noPlot, unresolved, failed, model] {
+                try await row.save(on: fluent.db())
+                try await Movie(jellyfinId: row.jellyfinId).save(on: fluent.db())
+            }
+            // Left the library: its row stays, uncounted.
+            let gone = MovieEnrichment(jellyfinId: "gone"); gone.source = "wikipedia"
+            try await gone.save(on: fluent.db())
 
             #expect(EnrichCoverageJob.bucket(for: english) == "english_plot")
             #expect(EnrichCoverageJob.bucket(for: tamil) == "other_lang_plot")

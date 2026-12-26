@@ -1,40 +1,7 @@
 import Foundation
 import FluentKit
 
-// MARK: - Label provenance
-
-/// Who put a mood on a film. `seed` is the import path, `auto` the tagger, `user` the admin.
-enum LabelSource: String, Codable, Sendable {
-    case seed
-    case auto
-    case user
-}
-
-/// Who resolved a suggestion row. Rows the tagger auto-approved at creation are `auto`;
-/// rows a human approved, edited or rejected are `user`.
-enum ResolvedBy {
-    static let auto = "auto"
-    static let user = "user"
-
-    /// Retro-labels a legacy `tag_suggestions` row. Auto rows were written as `approved`
-    /// with `resolved_at` set in the same instant as `created_at`; anything resolved by a
-    /// human came at least seconds later. Pending and superseded rows stay unresolved.
-    static func infer(status: String, createdAt: Date?, resolvedAt: Date?) -> String? {
-        switch status {
-        case "approved":
-            if let c = createdAt, let r = resolvedAt, r.timeIntervalSince(c) < 2 {
-                return auto
-            }
-            return user
-        case "rejected":
-            return user
-        default:
-            return nil
-        }
-    }
-}
-
-// MARK: - Enrichment (classifier input per film)
+// MARK: - Enrichment (what is known about each film)
 
 enum EnrichmentSource: String, Codable, Sendable {
     case wikipedia
@@ -44,7 +11,7 @@ enum EnrichmentSource: String, Codable, Sendable {
 }
 
 /// Per-film story source: the resolved page, the fetched plot and reception text, structured
-/// awards, the canonical text block every model reads, and its hash. Classifier input only;
+/// awards, the canonical text block every model reads, and its hash. Input for the notes only;
 /// client endpoints never return any of it.
 final class MovieEnrichment: Model, @unchecked Sendable {
     static let schema = "movie_enrichment"
@@ -89,52 +56,6 @@ final class MovieEnrichment: Model, @unchecked Sendable {
     var enrichmentSource: EnrichmentSource { EnrichmentSource(rawValue: source) ?? .none }
 }
 
-// MARK: - Decision record
-
-/// One classification attempt for one film: every layer's raw answer, the versions that
-/// produced it, the policy outcome and its cost. Policies replay over these rows.
-final class Decision: Model, @unchecked Sendable {
-    static let schema = "decisions"
-
-    @ID(key: .id) var id: UUID?
-    @Field(key: "jellyfin_id") var jellyfinId: String
-    @OptionalField(key: "run_id") var runId: UUID?
-    @OptionalField(key: "input_hash") var inputHash: String?
-    @Field(key: "enrich_version") var enrichVersion: Int
-    @Field(key: "taxonomy_version") var taxonomyVersion: Int
-    @Field(key: "guide_version") var guideVersion: Int
-    @Field(key: "policy_version") var policyVersion: String
-    @OptionalField(key: "classifier_provider") var classifierProvider: String?
-    @OptionalField(key: "reader_json") var readerJson: String?
-    @OptionalField(key: "classifier_json") var classifierJson: String?
-    @Field(key: "applied_json") var appliedJson: String
-    @Field(key: "suggested_json") var suggestedJson: String
-    @Field(key: "unsure") var unsure: Bool
-    /// `applied`, `review`, `none`, `error`, `skipped`
-    @Field(key: "outcome") var outcome: String
-    @Field(key: "reasons_json") var reasonsJson: String
-    @Field(key: "models_json") var modelsJson: String
-    @Field(key: "cost_usd") var costUsd: Double
-    @Timestamp(key: "created_at", on: .create) var createdAt: Date?
-
-    init() {}
-
-    init(jellyfinId: String, policyVersion: String, outcome: String) {
-        self.jellyfinId = jellyfinId
-        self.enrichVersion = 0
-        self.taxonomyVersion = 0
-        self.guideVersion = 0
-        self.policyVersion = policyVersion
-        self.appliedJson = "[]"
-        self.suggestedJson = "[]"
-        self.unsure = false
-        self.outcome = outcome
-        self.reasonsJson = "[]"
-        self.modelsJson = "{}"
-        self.costUsd = 0
-    }
-}
-
 // MARK: - Outbound call metering
 
 /// One attempt of one outbound HTTP call. Never stores bodies, headers or keys.
@@ -175,7 +96,7 @@ final class ApiCall: Model, @unchecked Sendable {
 
 // MARK: - Long-running jobs
 
-/// A persisted job (`backfill`, `reprocess`, `regrade`, `eval`, `enrich-coverage`, `teach`).
+/// A persisted job (`RunKind`).
 /// Progress and cancellation live here, so a restart never loses them.
 final class Run: Model, @unchecked Sendable {
     static let schema = "runs"
@@ -232,26 +153,20 @@ final class WikidataLabel: Model, @unchecked Sendable {
     }
 }
 
-// MARK: - Teach answers (one tap per film per boundary)
-
-final class TeachAnswer: Model, @unchecked Sendable {
-    static let schema = "teach_answers"
+/// A mood the owner took off a film. Kept so no later run puts it back; it says nothing about any
+/// other film.
+final class MoodRejection: Model, @unchecked Sendable {
+    static let schema = "mood_rejections"
 
     @ID(key: .id) var id: UUID?
     @Field(key: "jellyfin_id") var jellyfinId: String
-    /// `slugA|slugB`, the boundary the answer sharpens.
-    @Field(key: "boundary") var boundary: String
-    /// The left slug, the right slug, or `neither`.
-    @Field(key: "answer") var answer: String
-    @OptionalField(key: "decision_id") var decisionId: UUID?
+    @Field(key: "slug") var slug: String
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     init() {}
 
-    init(jellyfinId: String, boundary: String, answer: String, decisionId: UUID?) {
+    init(jellyfinId: String, slug: String) {
         self.jellyfinId = jellyfinId
-        self.boundary = boundary
-        self.answer = answer
-        self.decisionId = decisionId
+        self.slug = slug
     }
 }

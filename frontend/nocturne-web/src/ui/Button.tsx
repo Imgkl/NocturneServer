@@ -14,22 +14,22 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const base =
-  'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full font-medium tracking-[-0.005em] transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer select-none whitespace-nowrap';
+  'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium tracking-[-0.005em] transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer select-none whitespace-nowrap';
 
 const sizes: Record<Size, string> = {
-  sm: 'h-8 px-3 text-[13px]',
-  md: 'h-9 px-4 text-[13.5px]',
+  sm: 'h-10 px-3 text-[13px] sm:h-8',
+  md: 'h-11 px-4 text-[14px] sm:h-9 sm:text-[13.5px]',
   lg: 'h-12 px-7 text-[15px]',
 };
 
 const variants: Record<Variant, string> = {
-  primary: 'bg-ink text-white hover:bg-black',
+  primary: 'bg-ink text-on-ink hover:opacity-85',
   secondary: 'bg-canvas text-ink hover:bg-canvas-2',
-  outline: 'bg-transparent text-ink ring-1 ring-inset ring-[#e6e6e6] hover:bg-[#f7f7f7]',
-  line: 'bg-transparent text-ink ring-1 ring-inset ring-[#e6e6e6] hover:bg-[#f7f7f7]',
+  outline: 'bg-transparent text-ink ring-1 ring-inset ring-line-2 hover:bg-canvas',
+  line: 'bg-transparent text-ink ring-1 ring-inset ring-line-2 hover:bg-canvas',
   ghost: 'bg-transparent text-ink hover:bg-canvas',
-  danger: 'bg-transparent text-bad ring-1 ring-inset ring-[#f0d6cc] hover:bg-[#fff6f2]',
-  destructive: 'bg-transparent text-bad ring-1 ring-inset ring-[#f0d6cc] hover:bg-[#fff6f2]',
+  danger: 'bg-transparent text-bad ring-1 ring-inset ring-bad/30 hover:bg-bad/10',
+  destructive: 'bg-transparent text-bad ring-1 ring-inset ring-bad/30 hover:bg-bad/10',
 };
 
 export function Button({ variant = 'primary', size = 'md', className = '', reason, reasonInline = true, children, ...props }: ButtonProps) {

@@ -24,8 +24,8 @@ export function Stat({ label, value, sub, tone, className = '' }: StatProps) {
 export function Bar({ value, tone = 'ink', className = '' }: { value: number; tone?: 'ink' | 'faint'; className?: string }) {
   const pct = Math.max(0, Math.min(1, value)) * 100;
   return (
-    <span className={cn('relative block h-1.5 w-full overflow-hidden rounded-full bg-[#efefef]', className)}>
-      <span className={cn('absolute inset-y-0 left-0 rounded-full transition-[width]', tone === 'ink' ? 'bg-ink' : 'bg-[#bdbdbd]')} style={{ width: `${pct}%` }} />
+    <span className={cn('relative block h-1.5 w-full overflow-hidden rounded-full bg-canvas-2', className)}>
+      <span className={cn('absolute inset-y-0 left-0 rounded-full transition-[width]', tone === 'ink' ? 'bg-ink' : 'bg-faint')} style={{ width: `${pct}%` }} />
     </span>
   );
 }

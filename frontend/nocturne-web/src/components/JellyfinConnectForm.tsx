@@ -86,7 +86,7 @@ export function JellyfinConnectForm({ onConnected, loadExisting = false }: Jelly
       </div>
 
       {status && <p className="text-[13px] font-medium text-good">{status}</p>}
-      {error && <p className="rounded-xl bg-[#fff6f2] px-3 py-2 text-[13px] text-bad ring-1 ring-[#f0d6cc]">{error}</p>}
+      {error && <p className="rounded-xl bg-bad/10 px-3 py-2 text-[13px] text-bad ring-1 ring-bad/30">{error}</p>}
       {serverInfo && (
         <p className="text-[13px] text-mute">
           {serverInfo.serverName}

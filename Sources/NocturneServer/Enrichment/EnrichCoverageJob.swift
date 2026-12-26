@@ -131,8 +131,10 @@ final class EnrichCoverageJob: Sendable {
     }
 
     /// Library-wide summary from the stored rows (not from a run), for Settings.
+    /// Films that left the library keep their row but are not counted.
     func summary() async throws -> [String: Int] {
-        let rows = try await MovieEnrichment.query(on: fluent.db()).all()
+        let present = Set(try await Movie.query(on: fluent.db()).all().map(\.jellyfinId))
+        let rows = try await MovieEnrichment.query(on: fluent.db()).all().filter { present.contains($0.jellyfinId) }
         var stats = Self.stats(for: rows)
         stats["total"] = rows.count
         stats["unverified"] = rows.filter(\.unverified).count

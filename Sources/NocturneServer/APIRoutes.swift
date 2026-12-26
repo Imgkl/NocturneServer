@@ -19,11 +19,9 @@ final class APIRoutes: @unchecked Sendable {
   let httpClient: HTTPClient
   let outbound: OutboundClient
   let enrichmentRoutes: EnrichmentRoutes
-  let taggerRoutes: TaggerRoutes
   let modelSettingsRoutes: ModelSettingsRoutes
-  let evalRoutes: EvalRoutes
-  let teachRoutes: TeachRoutes
-  let guideRoutes: GuideRoutes
+  let notesRoutes: NotesRoutes
+  let moodRoutes: MoodRoutes
   let posterCache: PosterCache?
 
   init(
@@ -32,22 +30,18 @@ final class APIRoutes: @unchecked Sendable {
     httpClient: HTTPClient,
     outbound: OutboundClient,
     enrichmentRoutes: EnrichmentRoutes,
-    taggerRoutes: TaggerRoutes,
     modelSettingsRoutes: ModelSettingsRoutes,
-    evalRoutes: EvalRoutes,
-    teachRoutes: TeachRoutes,
-    guideRoutes: GuideRoutes
+    notesRoutes: NotesRoutes,
+    moodRoutes: MoodRoutes
   ) {
     self.movieService = movieService
     self.config = config
     self.httpClient = httpClient
     self.outbound = outbound
     self.enrichmentRoutes = enrichmentRoutes
-    self.taggerRoutes = taggerRoutes
     self.modelSettingsRoutes = modelSettingsRoutes
-    self.evalRoutes = evalRoutes
-    self.teachRoutes = teachRoutes
-    self.guideRoutes = guideRoutes
+    self.notesRoutes = notesRoutes
+    self.moodRoutes = moodRoutes
     self.posterCache = (try? PosterCache(
       dir: config.posterCacheDir,
       maxBytes: config.posterCacheMaxBytes
@@ -69,38 +63,20 @@ final class APIRoutes: @unchecked Sendable {
 
     let api = router.group("api/v1")
 
-    addMoodRoutes(to: api)
     addMovieRoutes(to: api)
     addSyncRoutes(to: api)
     addSettingsRoutes(to: api)
-    addImportExportRoutes(to: api)
     addClientRoutes(to: api)
     addAdminRoutes(to: api)
     addJellyfinDiscoveryRoutes(to: api)
     addOnboardingRoutes(to: api)
-    // Tagger rewrite routes live in Routes/*.swift; this file is the composition root.
     enrichmentRoutes.addRoutes(to: api)
-    taggerRoutes.addRoutes(to: api)
     modelSettingsRoutes.addRoutes(to: api)
-    evalRoutes.addRoutes(to: api)
-    teachRoutes.addRoutes(to: api)
-    guideRoutes.addRoutes(to: api)
+    notesRoutes.addRoutes(to: api)
+    moodRoutes.addRoutes(to: api)
   }
 
-  // MARK: - Mood Routes (admin needs the bucket list for display names)
-
-  private func addMoodRoutes(to router: RouterGroup<BasicRequestContext>) {
-    let moods = router.group("moods")
-
-    moods.get { request, context in
-      try jsonResponse(
-        MoodBucketsResponse(
-          moods: self.movieService.config.moodBuckets
-        ))
-    }
-  }
-
-  // MARK: - Movie Routes (admin tag editor + auto-tag queue)
+  // MARK: - Movie Routes (posters)
 
   private func addMovieRoutes(to router: RouterGroup<BasicRequestContext>) {
     let movies = router.group("movies")
@@ -197,27 +173,6 @@ final class APIRoutes: @unchecked Sendable {
     }
   }
 
-  // MARK: - Import/Export Routes
-  private func addImportExportRoutes(to router: RouterGroup<BasicRequestContext>) {
-    let data = router.group("data")
-
-    data.get("export") { request, context in
-      let map = try await self.movieService.exportTagsMap()
-      return try jsonResponse(map)
-    }
-
-    struct ImportPayload: Codable {
-      let replaceAll: Bool?
-      let map: [String: ExportMovieTags]
-    }
-
-    data.post("import") { request, context in
-      let payload = try await request.decode(as: ImportPayload.self, context: context)
-      try await self.movieService.importTagsMap(payload.map, replaceAll: payload.replaceAll ?? true)
-      return try jsonResponse(["success": true])
-    }
-  }
-
   // MARK: - Clients Routes (ID-only surface for mobile/desktop clients)
   private func addClientRoutes(to router: RouterGroup<BasicRequestContext>) {
     let clients = router.group("clients")
@@ -226,67 +181,42 @@ final class APIRoutes: @unchecked Sendable {
       return try jsonResponse(SuccessResponse(success: true))
     }
 
-    let moods = clients.group("moods")
-    moods.get { request, context in
-      struct ClientMoods: Codable { let moods: [String: MoodBucket] }
-      return try jsonResponse(ClientMoods(moods: self.movieService.config.moodBuckets))
+    // What an app needs of the moods: the list, the films of one, and the moods of films it knows.
+    struct ClientMood: Codable {
+      let title: String
+      let description: String
+    }
+    struct ClientMoods: Codable { let moods: [String: ClientMood] }
+    clients.get("moods") { _, _ in
+      let moods = try await self.moodRoutes.job.moods()
+      return try jsonResponse(ClientMoods(moods: Dictionary(uniqueKeysWithValues: moods.map { ($0.slug, ClientMood(title: $0.title, description: $0.ask)) })))
     }
 
-    moods.get(":slug") { request, context in
+    clients.get("moods/:slug/movies") { _, context in
       let slug = try context.parameters.require("slug")
-      guard let mood = self.movieService.config.moodBuckets[String(slug)] else {
-        throw HTTPError(.notFound)
-      }
-      struct BucketResponse: Codable {
-        let slug: String
-        let mood: MoodBucket
-      }
-      return try jsonResponse(BucketResponse(slug: String(slug), mood: mood))
+      let films = try await self.moodRoutes.snapshot().mood(slug).films
+      return try jsonResponse(ClientMoodMoviesResponse(slug: slug, jellyfinIds: films.map(\.id)))
     }
 
-    moods.get(":slug/movies") { request, context in
-      let slug = try context.parameters.require("slug")
-      let ids = try await self.movieService.getClientJellyfinIds(withTag: String(slug))
-      return try jsonResponse(
-        ClientMoodMoviesResponse(slug: String(slug), jellyfinIds: ids))
+    clients.get("tags") { _, _ in
+      let snapshot = try await self.moodRoutes.snapshot()
+      return try jsonResponse(ClientTagsListResponse(items: snapshot.library.keys.sorted().map(snapshot.clientEntry)))
     }
 
-    clients.get("tags") { request, context in
-      let items = try await self.movieService.getClientTagMap()
-      return try jsonResponse(ClientTagsListResponse(items: items))
-    }
-
-    // POST /api/v1/clients/tags/batch — tags for a caller-supplied set of Jellyfin IDs.
+    // POST /api/v1/clients/tags/batch: moods for a caller-supplied set of Jellyfin IDs.
     // Preserves input order; drops unknown IDs. Capped at 500 per call.
     struct BatchTagsRequest: Codable { let jellyfinIds: [String] }
     clients.post("tags/batch") { request, context in
       let payload = try await request.decode(as: BatchTagsRequest.self, context: context)
       guard payload.jellyfinIds.count <= 500 else { throw HTTPError(.badRequest) }
-      let items = try await self.movieService.getClientTagsBatch(
-        jellyfinIds: payload.jellyfinIds)
-      return try jsonResponse(ClientTagsListResponse(items: items))
+      let snapshot = try await self.moodRoutes.snapshot()
+      return try jsonResponse(ClientTagsListResponse(items: payload.jellyfinIds.filter { snapshot.library[$0] != nil }.map(snapshot.clientEntry)))
     }
 
-    let clientMovies = clients.group("movies")
-    clientMovies.get(":jellyfinId/tags") { request, context in
-      let jellyfinId = try context.parameters.require("jellyfinId")
-      return try jsonResponse(
-        try await self.movieService.getClientTags(jellyfinId: String(jellyfinId)))
-    }
-
-    clients.get("home") { request, context in
-      let headerName = HTTPField.Name("X-Mood-Exclude")
-      let excludeHeader = request.headers.first { $0.name == headerName }?.value
-      let excludedMoods: [String] =
-        excludeHeader.map { value in
-          value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        } ?? []
-
-      async let randomTask = self.movieService.getRandomMoodSection(excluding: excludedMoods)
-      async let featuredTask = self.movieService.getFeaturedMoodSection(excluding: excludedMoods)
-      let (random, featured) = try await (randomTask, featuredTask)
-      return try jsonResponse(
-        ClientHomePayload(randomMood: random, featuredMood: featured))
+    clients.get("movies/:id/tags") { _, context in
+      let id = try context.parameters.require("id"), snapshot = try await self.moodRoutes.snapshot()
+      guard snapshot.library[id] != nil else { throw HTTPError(.notFound) }
+      return try jsonResponse(snapshot.clientEntry(id))
     }
 
     // OMDb ratings proxy — keeps the key off clients and shares a 15-day cache
@@ -328,72 +258,9 @@ final class APIRoutes: @unchecked Sendable {
     }
   }
 
-  // MARK: - Admin Routes (suggestion queue + movies proxy)
+  // MARK: - Admin Routes
   private func addAdminRoutes(to router: RouterGroup<BasicRequestContext>) {
     let admin = router.group("admin")
-
-    // GET /admin/movies?q&limit&offset — live Jellyfin fetch + local tag join + needs-review flag
-    struct AdminMovie: Codable {
-      let jellyfinId: String
-      let title: String
-      let year: Int?
-      let posterUrl: String?
-      let tags: [String]
-      let needsReview: Bool
-      let played: Bool
-      let lastPlayedDate: String?
-    }
-    struct AdminMoviesResponse: Codable {
-      let items: [AdminMovie]
-      let totalCount: Int
-      let offset: Int
-      let limit: Int
-    }
-    admin.get("movies") { request, context in
-      let q = request.uri.queryParameters["q"].map { String($0).lowercased() } ?? ""
-      let limit = request.uri.queryParameters["limit"].flatMap { Int(String($0)) } ?? 100
-      let offset = request.uri.queryParameters["offset"].flatMap { Int(String($0)) } ?? 0
-
-      let live = try await self.movieService.jellyfinService.fetchAllMovies()
-
-      // Local tag map
-      let localMovies = try await Movie.query(on: self.movieService.fluent.db())
-        .with(\.$tags)
-        .all()
-      var tagsByJellyfinId: [String: [String]] = [:]
-      for m in localMovies {
-        tagsByJellyfinId[m.jellyfinId] = m.tags.map { $0.slug }
-      }
-      let pending = try await self.movieService.pendingReviewJellyfinIds()
-
-      let filtered = live.filter { item in
-        guard q.isEmpty else {
-          let haystack = (item.name ?? "").lowercased() + " "
-            + (item.originalTitle ?? "").lowercased()
-          return haystack.contains(q)
-        }
-        return true
-      }
-      let totalCount = filtered.count
-      let paged = Array(filtered.dropFirst(offset).prefix(limit))
-
-      let items: [AdminMovie] = paged.map { item in
-        let jid = item.id ?? ""
-        return AdminMovie(
-          jellyfinId: jid,
-          title: item.name ?? "",
-          year: item.productionYear,
-          posterUrl: self.movieService.jellyfinService.getImageUrl(for: item, imageType: .primary),
-          tags: tagsByJellyfinId[jid] ?? [],
-          needsReview: pending.contains(jid),
-          played: item.userData?.played ?? false,
-          lastPlayedDate: item.userData?.lastPlayedDate
-        )
-      }
-
-      return try jsonResponse(
-        AdminMoviesResponse(items: items, totalCount: totalCount, offset: offset, limit: limit))
-    }
 
     // GET /admin/lan-address — best-effort LAN-routable URL the mobile app
     // can hit. The Host header is canonical: it's the exact address the
@@ -511,26 +378,16 @@ final class APIRoutes: @unchecked Sendable {
     struct KeysPayload: Codable {
       let anthropic_api_key: String?
       let omdb_api_key: String?
-      let jev_api_key: String?
-      let enable_auto_tagging: Bool?
     }
 
     settings.post("keys") { request, context in
       let payload = try await request.decode(as: KeysPayload.self, context: context)
       if let v = payload.anthropic_api_key { self.config.anthropicApiKey = v }
       if let v = payload.omdb_api_key { self.config.omdbApiKey = v }
-      if let v = payload.enable_auto_tagging { self.config.enableAutoTagging = v }
       let store = SettingsStore(db: self.movieService.fluent.db(), logger: self.logger)
       try await store.ensureTable()
       try await store.set("anthropic_api_key", self.config.anthropicApiKey ?? "")
       try await store.set("omdb_api_key", self.config.omdbApiKey ?? "")
-      if let v = payload.jev_api_key { try await store.set(JevClient.apiKeySetting, v) }
-      try await store.set("enable_auto_tagging", self.config.enableAutoTagging ? "true" : "false")
-      return try jsonResponse(["success": true])
-    }
-
-    settings.post("clear-movies") { request, context in
-      try await self.movieService.clearAllMovies()
       return try jsonResponse(["success": true])
     }
 
@@ -620,8 +477,6 @@ final class APIRoutes: @unchecked Sendable {
       let jellyfin_username: String
       let anthropic_key_set: Bool
       let omdb_key_set: Bool
-      let jev_key_set: Bool
-      let enable_auto_tagging: Bool
     }
     settings.get("info") { request, context in
       let store = SettingsStore(db: self.movieService.fluent.db(), logger: self.logger)
@@ -638,9 +493,7 @@ final class APIRoutes: @unchecked Sendable {
         jellyfin_user_id: uid,
         jellyfin_username: user,
         anthropic_key_set: !anth.isEmpty,
-        omdb_key_set: !omdb.isEmpty,
-        jev_key_set: !((try await store.get(JevClient.apiKeySetting)) ?? "").isEmpty,
-        enable_auto_tagging: self.config.enableAutoTagging
+        omdb_key_set: !omdb.isEmpty
       )
       return try jsonResponse(info)
     }

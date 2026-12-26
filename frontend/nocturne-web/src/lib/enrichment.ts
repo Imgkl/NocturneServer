@@ -67,7 +67,7 @@ export function pageLabel(row: EnrichmentRow): string | null {
 // What the admin reads on the source line, by state.
 export function sourceLine(row: EnrichmentRow | null, title: string, year?: number): string {
   if (!row) return 'Not fetched yet. Refresh pulls the Wikipedia page, plot and awards.';
-  if (row.source === 'model') return 'Written by the strong model with web search.';
+  if (row.source === 'model') return 'Looked up on the web by AI.';
   const page = pageLabel(row);
   if (isVerified(row.source)) return page ?? siteLabel(row.wikiSite);
   if (page) return `${page} · page has no plot section`;
@@ -85,7 +85,7 @@ export function worklistReason(row: EnrichmentRow): string {
     case 'other_lang_plot':
       return `${siteLabel(row.wikiSite)} · plot in another language`;
     case 'model_synopsis':
-      return 'written by the strong model';
+      return 'looked up on the web by AI';
     case 'error':
       return row.error ?? 'fetch failed';
     default:

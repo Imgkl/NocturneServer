@@ -136,7 +136,7 @@ private final class FakeSynopsis: SynopsisWriting, @unchecked Sendable {
             let row = try await svc.enrich(jellyfinId: "jf-heat")
             #expect(row.source == "none")
             #expect(synopsis.calls == 0)
-            await #expect(throws: TaggerError.self) { _ = try await svc.generateSynopsis(jellyfinId: "jf-heat") }
+            await #expect(throws: MoodError.self) { _ = try await svc.generateSynopsis(jellyfinId: "jf-heat") }
         }
     }
 }

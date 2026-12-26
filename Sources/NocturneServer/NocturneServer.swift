@@ -43,7 +43,6 @@ struct NocturneServerApp {
             if let v = all["jellyfin_user_id"] { appConfig.jellyfinUserId = v }
             if let v = all["anthropic_api_key"], !v.isEmpty { appConfig.anthropicApiKey = v }
             if let v = all["omdb_api_key"], !v.isEmpty { appConfig.omdbApiKey = v }
-            if let v = all["enable_auto_tagging"] { appConfig.enableAutoTagging = (v == "true") }
         } catch {
             logger.error("Settings table init failed: \(error)")
         }
@@ -82,6 +81,10 @@ struct NocturneServerApp {
             outbound: outbound, fluent: fluent, limiter: wikimediaLimiter, userAgent: userAgent,
             omdb: OmdbClient(outbound: outbound), omdbCache: omdbCache, settings: settingsStore)
         let synopsisService = FallbackSynopsisService(anthropic: anthropic, settings: settingsStore)
+        let apiKey: @Sendable () async throws -> String? = { [settingsStore, appConfig] in
+            if let stored = try await settingsStore.get("anthropic_api_key"), !stored.isEmpty { return stored }
+            return appConfig.anthropicApiKey
+        }
         let enrichmentService = EnrichmentService(
             fluent: fluent,
             jellyfin: jellyfinService,
@@ -89,10 +92,7 @@ struct NocturneServerApp {
             wikipedia: WikipediaClient(outbound: outbound, limiter: wikimediaLimiter, userAgent: userAgent),
             awards: awardsResolver,
             synopsis: synopsisService,
-            apiKey: { [settingsStore, appConfig] in
-                if let stored = try await settingsStore.get(TaggerPipeline.apiKeySetting), !stored.isEmpty { return stored }
-                return appConfig.anthropicApiKey
-            })
+            apiKey: apiKey)
         let runService = RunService(fluent: fluent)
         let staleRuns = try await runService.markStaleOnBoot()
         if staleRuns > 0 { logger.warning("Marked \(staleRuns) stale run(s) from a previous process as error") }
@@ -105,42 +105,21 @@ struct NocturneServerApp {
             jellyfinService: jellyfinService
         )
 
-        // Tagger: reader + policy + decision records; review queue; backfill on runs.
-        let readerService = ReaderService(
-            anthropic: anthropic, settings: settingsStore, buckets: appConfig.moodBuckets,
-            rules: appConfig.autoTaggingPrompt, maxTags: appConfig.maxAutoTags)
+        // Moods: a note per film, then moods from the notes.
         let budget = BudgetGuard(fluent: fluent, settings: settingsStore)
-        // The classifier of record (TypeSafe Jev). Whether it runs is the `classifier.provider` setting.
-        var jevClient = JevClient(outbound: outbound, buckets: appConfig.moodBuckets)
-        if let base = ProcessInfo.processInfo.environment["TYPESAFE_BASE"], !base.isEmpty { jevClient.baseURL = base }
-        if let model = try? await settingsStore.get(JevClient.modelSetting), !model.isEmpty { jevClient.model = model }
-        let pipeline = TaggerPipeline(
-            fluent: fluent, config: appConfig, enrichment: enrichmentService, reader: readerService, classifier: jevClient,
-            movies: movieService, budget: budget, settings: settingsStore,
-            titles: { [jellyfinService] in
-                var titles: [String: String] = [:]
-                if let items = try? await jellyfinService.fetchAllMovies() {
-                    for item in items { if let id = item.id, let name = item.name { titles[id] = name } }
-                }
-                return titles
-            })
-        movieService.tagger = pipeline
-        let reviewQueue = ReviewQueue(fluent: fluent, config: appConfig, movies: movieService, pipeline: pipeline)
-        let backfillJob = BackfillJob(runService: runService, pipeline: pipeline, queue: reviewQueue, fluent: fluent, config: appConfig)
-        let verifyService = VerifyService(fluent: fluent, config: appConfig, movies: movieService)
-        let taggerRoutes = TaggerRoutes(movies: movieService, pipeline: pipeline, queue: reviewQueue, backfill: backfillJob, verify: verifyService)
-        let modelSettingsRoutes = ModelSettingsRoutes(settings: settingsStore, budget: budget, coverage: coverageJob, config: appConfig, classifier: jevClient)
-        let evalService = EvalService(fluent: fluent, config: appConfig, settings: settingsStore, runService: runService)
-        let evalRoutes = EvalRoutes(eval: evalService)
-        let teachService = TeachService(fluent: fluent, config: appConfig, settings: settingsStore, anthropic: anthropic, backfill: backfillJob)
-        let teachRoutes = TeachRoutes(teach: teachService, settings: settingsStore, config: appConfig)
-        let guideRoutes = GuideRoutes(teach: teachService, settings: settingsStore, config: appConfig)
-
-        // One-time seed: the legacy ANTHROPIC_MODEL env var becomes the initial reader model setting.
-        if let envModel = ProcessInfo.processInfo.environment["ANTHROPIC_MODEL"], !envModel.isEmpty,
-           (try await settingsStore.get(ReaderService.modelSetting) ?? "").isEmpty {
-            try await settingsStore.set(ReaderService.modelSetting, envModel)
-            logger.warning("ANTHROPIC_MODEL is deprecated; seeded models.reader = \(envModel). Change it in Settings from now on.")
+        let modelSettingsRoutes = ModelSettingsRoutes(settings: settingsStore, budget: budget, coverage: coverageJob)
+        let notesJob = NotesJob(
+            fluent: fluent, runService: runService, enrichment: enrichmentService,
+            writer: NoteWriter(anthropic: anthropic, settings: settingsStore), budget: budget, apiKey: apiKey)
+        let moodJob = MoodJob(
+            fluent: fluent, runService: runService, notes: notesJob,
+            reader: MoodReader(anthropic: anthropic, settings: settingsStore), budget: budget)
+        let letterboxd = Letterboxd(outbound: outbound, settings: settingsStore)
+        movieService.onRefresh = { [moodJob] in
+            Task {
+                await letterboxd.refresh()
+                await moodJob.settle()
+            }
         }
 
         // Start realtime listener if configured
@@ -149,7 +128,7 @@ struct NocturneServerApp {
             let rt = JellyfinRealtimeService(
                 config: appConfig,
                 movieService: movieService,
-                pipeline: pipeline,
+                notes: notesJob,
                 eventLoopGroup: eventLoopGroup,
                 logger: logger
             )
@@ -170,11 +149,9 @@ struct NocturneServerApp {
             httpClient: httpClient,
             outbound: outbound,
             enrichmentRoutes: enrichmentRoutes,
-            taggerRoutes: taggerRoutes,
             modelSettingsRoutes: modelSettingsRoutes,
-            evalRoutes: evalRoutes,
-            teachRoutes: teachRoutes,
-            guideRoutes: guideRoutes,
+            notesRoutes: NotesRoutes(job: notesJob),
+            moodRoutes: MoodRoutes(job: moodJob, settings: settingsStore, letterboxd: letterboxd),
             eventLoopGroup: eventLoopGroup
         )
 
@@ -215,7 +192,7 @@ func setupDatabase(path: String, logger: Logger) throws -> Fluent {
     return fluent
 }
 
-/// Migrations that shipped before the tagger rewrite, in order.
+/// Migrations of the first releases, in order.
 let legacyMigrations: [any AsyncMigration] = [
     CreateMovies(),
     CreateTags(),
@@ -226,8 +203,8 @@ let legacyMigrations: [any AsyncMigration] = [
     AddKindToTagSuggestions(),
 ]
 
-/// Tagger rewrite, phase 1 (see docs/superpowers/specs/2026-10-21-tagger-rewrite-design.md).
-let taggerV2Migrations: [any AsyncMigration] = [
+/// Everything since.
+let migrationsV2: [any AsyncMigration] = [
     CreateTaggerV2Tables(),
     AddLabelSourceToMovieTags(),
     AddResolvedByToTagSuggestions(),
@@ -236,10 +213,16 @@ let taggerV2Migrations: [any AsyncMigration] = [
     AddPlayedToMovies(),
     AddLeadTextToEnrichment(),
     CreateTeachAnswers(),
+    CreateMoodRejections(),
+    CreateFilmNotes(),
+    CreateMoods(),
+    AddReadAtToMoods(),
+    AddFitsToFilmMoods(),
+    AddHoldsToMoods(),
 ]
 
 func runMigrations(fluent: Fluent, logger: Logger) async throws {
-    for migration in legacyMigrations + taggerV2Migrations {
+    for migration in legacyMigrations + migrationsV2 {
         await fluent.migrations.add(migration)
     }
 
@@ -259,11 +242,9 @@ func createApplication(
     httpClient: HTTPClient,
     outbound: OutboundClient,
     enrichmentRoutes: EnrichmentRoutes,
-    taggerRoutes: TaggerRoutes,
     modelSettingsRoutes: ModelSettingsRoutes,
-    evalRoutes: EvalRoutes,
-    teachRoutes: TeachRoutes,
-    guideRoutes: GuideRoutes,
+    notesRoutes: NotesRoutes,
+    moodRoutes: MoodRoutes,
     eventLoopGroup: EventLoopGroup
 ) async throws -> Application<RouterResponder<BasicRequestContext>> {
 
@@ -280,11 +261,9 @@ func createApplication(
         httpClient: httpClient,
         outbound: outbound,
         enrichmentRoutes: enrichmentRoutes,
-        taggerRoutes: taggerRoutes,
         modelSettingsRoutes: modelSettingsRoutes,
-        evalRoutes: evalRoutes,
-        teachRoutes: teachRoutes,
-        guideRoutes: guideRoutes
+        notesRoutes: notesRoutes,
+        moodRoutes: moodRoutes
     )
     apiRoutes.addRoutes(to: router)
 
@@ -421,17 +400,14 @@ struct JSONErrorMiddleware: MiddlewareProtocol {
             }
             let payload = ErrorResponse(error: "Provider Error", message: outbound.description, status: Int(status.code))
             return try jsonResponse(payload, status: status)
-        } catch let reader as ReaderError {
-            let payload = ErrorResponse(error: "Reader Error", message: reader.description, status: 502)
-            return try jsonResponse(payload, status: .badGateway)
-        } catch let tagger as TaggerError {
+        } catch let mood as MoodError {
             let status: HTTPResponse.Status
-            switch tagger {
-            case .missingAnthropicKey: status = .badRequest
-            case .notFound, .movieNotFound, .noReaderAnswer: status = .notFound
-            case .alreadyResolved: status = .conflict
+            switch mood {
+            case .missingKey, .notesMissing, .badMood: status = .badRequest
+            case .unknownMood: status = .notFound
+            case .stopped, .malformed: status = .badGateway
             }
-            let payload = ErrorResponse(error: "Tagger Error", message: tagger.description, status: Int(status.code))
+            let payload = ErrorResponse(error: "Mood Error", message: mood.description, status: Int(status.code))
             return try jsonResponse(payload, status: status)
         } catch let run as RunError {
             let status: HTTPResponse.Status = { if case .busy = run { return .conflict } else { return .notFound } }()

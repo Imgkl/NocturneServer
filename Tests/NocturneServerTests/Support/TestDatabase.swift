@@ -10,17 +10,17 @@ import Logging
 /// and always shuts Fluent down afterwards. Fluent asserts at deinit when `shutdown()` was
 /// skipped, which would crash the test process and hide the real failure.
 func withTestFluent<T>(_ body: (Fluent) async throws -> T) async throws -> T {
-    try await withFluent(migrations: legacyMigrations + taggerV2Migrations, body)
+    try await withFluent(migrations: legacyMigrations + migrationsV2, body)
 }
 
-/// Same as `withTestFluent` but with only the pre-rewrite migrations applied, so a test can
-/// seed legacy rows and then apply the phase 1 migrations with `applyTaggerV2`.
+/// Same as `withTestFluent` but with only the migrations of the first releases applied, so a test can
+/// seed legacy rows and then apply the rest with `applyMigrationsV2`.
 func withLegacyFluent<T>(_ body: (Fluent) async throws -> T) async throws -> T {
     try await withFluent(migrations: legacyMigrations, body)
 }
 
-func applyTaggerV2(_ fluent: Fluent) async throws {
-    for migration in taggerV2Migrations {
+func applyMigrationsV2(_ fluent: Fluent) async throws {
+    for migration in migrationsV2 {
         await fluent.migrations.add(migration)
     }
     try await fluent.migrate()

@@ -1,115 +1,78 @@
-export type Tag = { id?: string; slug: string; title: string };
+// How much of a film a mood is. A `trace` never counts as one of its moods.
+export type Strength = 'core' | 'strong' | 'trace';
 
-export type Movie = {
-  jellyfinId: string;
-  title: string;
-  year?: number;
-  posterUrl?: string;
-  tags?: Tag[];
-  needsReview?: boolean;
-  // Jellyfin's per-user watched flag.
-  played?: boolean;
-};
-
-export type AdminMovieApi = {
-  jellyfinId: string;
-  title: string;
-  year?: number;
-  posterUrl?: string;
-  tags: string[];
-  needsReview: boolean;
-  played: boolean;
-  lastPlayedDate?: string;
-};
-
-// Which films an auto-tag run covers.
-export type BackfillScope = 'all' | 'watched' | 'unwatched';
-
-// Where a film's story text came from. `model` is written by the strong model and is the only
-// unverified kind; `none` means the tagger only had the Jellyfin blurb.
-export type EnrichmentSource = 'wikipedia' | 'wikipedia_other_lang' | 'model' | 'none';
-
-// One mood from a decision: what the review surfaces render per mood.
-export type SuggestionItem = {
+export type Mood = {
   slug: string;
-  probability: number;
-  evidence?: string;
-  // `maybe` is a mood AI considered but would not defend; it is never applied by the policy.
-  kind: 'add' | 'remove' | 'maybe';
-  // True when the tag is on the film right now; false when the policy held it back.
-  applied: boolean;
-  reason?: string;
+  title: string;
+  // The mood in one sentence, as a person would ask for it.
+  ask: string;
+  // What a film needs to count; empty when the sentence says enough.
+  test: string;
+  count: number;
+  unseen: number;
+  top: string[];
+  // False for a new mood until every film was read for it.
+  read: boolean;
 };
 
-export type TagSuggestionApi = {
+export type MoodFilm = { id: string; title: string; year?: number; played: boolean; strength?: Strength; rank?: number; why: string; owner: boolean };
+export type MoodDetail = { mood: Mood; films: MoodFilm[]; traces: MoodFilm[]; removed: MoodFilm[] };
+
+export type Held = { slug: string; strength?: Strength; owner: boolean };
+export type Film = { id: string; title: string; year?: number; played: boolean; moods: Held[]; read: boolean; corrected: boolean };
+
+export type FilmMood = { slug: string; title: string; strength?: Strength; rank?: number; why: string; owner: boolean };
+export type FilmDetail = {
   id: string;
-  jellyfinId: string;
-  suggestedTags: string[];
-  confidence: number;
-  reasoning?: string;
-  status: string;
-  // `regrade` rows are the grader's second look at a tagged film: adds, plus `remove` items for
-  // the moods it would drop. Approve takes the new decision; Reject puts the film back as it was.
-  // `verify` rows are the owner's spot-check verdicts; they are never pending.
-  kind: 'additive' | 'removal' | 'regrade' | 'verify';
-  removalTagSlug?: string;
-  createdAt?: string;
-  resolvedAt?: string;
-  resolvedBy?: 'auto' | 'user';
-  decisionId?: string;
-  items?: SuggestionItem[];
-  source?: EnrichmentSource;
+  title: string;
+  year?: number;
+  played: boolean;
+  read: boolean;
+  feel: string;
+  touches: string;
+  standing: string;
+  sure: boolean;
+  moods: FilmMood[];
+  traces: FilmMood[];
+  removed: FilmMood[];
 };
 
-export type BackfillStatusApi = {
+export type MoodRun = {
   running: boolean;
+  status?: string;
   total: number;
   processed: number;
-  startedAt?: string;
-  cancelled?: boolean;
-  scope?: BackfillScope;
-  // What the latest run did: tag untagged films, re-tag them, or grade them again.
-  kind?: 'backfill' | 'reprocess' | 'regrade';
-  // A regrade that replayed the stored answers without calling the grader (a floor change).
-  replay?: boolean;
+  error?: string;
+  moods?: string[];
+  finishedAt?: string;
+  costUsd: number;
 };
 
-// The spot check: a random sample of tagged films the owner judges mood by mood.
-export type VerifyMood = {
-  slug: string;
-  title: string;
-  // The grader's probability when one ran for the film, else AI's own confidence.
-  probability?: number;
-  evidence?: string;
+export type MoodStatus = {
+  films: number;
+  read: number;
+  withoutMood: number;
+  notesMissing: number;
+  run?: MoodRun;
+  unfinished: boolean;
+  canGoBack: boolean;
+  own: number;
+  ownAgreed: number;
+  removed: number;
+  budget?: number;
+  spent: number;
+  fullCost: number;
+  oneCost: number;
+  newCost: number;
 };
 
-export type VerifyFilm = {
-  jellyfinId: string;
-  title: string;
-  year?: number;
-  played: boolean;
-  residue?: string;
-  // The moods on the film from AI, to judge.
-  moods: VerifyMood[];
-  // Moods AI named that are not on the film, to add with one tap.
-  candidates: VerifyMood[];
-};
+// What the owner thinks of films, from their Letterboxd.
+export type Taste = { letterboxd: string; films: { title: string; year?: number; rating?: number }[]; lists: string[]; checkedAt?: string };
 
-// Which films the sample draws from, and whether they carry a mood yet.
-export type VerifyScope = 'watched' | 'all';
-export type VerifyMode = 'tagged' | 'untagged';
+export type Spending = { monthly_budget_usd?: number | null; budget_spent_usd: number; model_fallback: boolean; enrichment: EnrichmentSummary };
 
-export type VerifyTally = { films: number; judged: number; right: number; wrong: number };
-
-export type VerifySample = {
-  films: VerifyFilm[];
-  remaining: number;
-  // Unjudged films per scope and mode, keyed `watched.tagged`, `all.untagged` and so on.
-  counts: Record<string, number>;
-  tally: VerifyTally;
-};
-
-export type VerifySaved = { kept: string[]; wrong: string[]; added: string[]; tally: VerifyTally };
+// Where a film's story comes from. `model` was looked up on the web by AI.
+export type EnrichmentSource = 'wikipedia' | 'wikipedia_other_lang' | 'model' | 'none';
 
 export type EnrichmentBucket =
   | 'english_plot'
@@ -161,153 +124,6 @@ export type CoverageStatus = {
   error?: string;
 };
 
-// Who grades AI's proposals: nobody (AI's own confidence decides) or Jev, TypeSafe's classifier.
-export type ClassifierProvider = 'none' | 'jev';
-
-// Which policy turns the answers into tags. `p1`: AI proposes, the grader has to agree above the
-// mood's floor. `p0`: the grader alone. `p-legacy`: AI's own confidence against the floors.
-// `pr`: AI only, nothing applied (a dry run).
-export type PolicyVersion = 'p1' | 'p0' | 'p-legacy' | 'pr';
-
-export type ModelSettings = {
-  reader_model: string;
-  strong_model: string;
-  reader_models: string[];
-  strong_models: string[];
-  monthly_budget_usd?: number | null;
-  budget_spent_usd: number;
-  model_fallback: boolean;
-  enrichment: EnrichmentSummary;
-  classifier_provider: ClassifierProvider;
-  classifier_providers: ClassifierProvider[];
-  classifier_model: string;
-  jev_key_set: boolean;
-  policy_version: PolicyVersion;
-  policy_versions: PolicyVersion[];
-  // Per mood: the grader probability a mood has to clear to be applied.
-  floors: Record<string, number>;
-  // Per mood: above this line a mood AI never named still becomes a suggestion.
-  high: Record<string, number>;
-  guide_version: number;
-};
-
-export type ModelSettingsUpdate = Partial<{
-  reader_model: string;
-  strong_model: string;
-  monthly_budget_usd: number;
-  model_fallback: boolean;
-  classifier_provider: ClassifierProvider;
-  classifier_model: string;
-  policy_version: PolicyVersion;
-  floors: Record<string, number>;
-  high: Record<string, number>;
-}>;
-
-export type JevTestResult = {
-  ok: boolean;
-  model?: string;
-  answered?: number;
-  error?: string;
-};
-
-// The guide AI reads on every film: the manual text (the bundled one until edited) and the rules
-// learned from the owner's Teach answers.
-export type LearnedRule = {
-  boundary: string;
-  text: string;
-  acceptedAt: string;
-};
-
-export type GuideResponse = {
-  manual: string;
-  bundled: boolean;
-  learned: LearnedRule[];
-  version: number;
-};
-
-// The eval: the policy replayed over the owner's own decisions, no model call.
-export type EvalMetrics = {
-  floor: number;
-  applied: number;
-  correct: number;
-  wrong: number;
-  precision?: number;
-  wilsonLower?: number;
-  recall?: number;
-};
-
-export type EvalMoodReport = {
-  slug: string;
-  title: string;
-  positives: number;
-  negatives: number;
-  currentFloor: number;
-  current: EvalMetrics;
-  grid: EvalMetrics[];
-  suggestedFloor?: number;
-  brier?: number;
-};
-
-export type EvalOverall = {
-  applied: number;
-  correct: number;
-  wrong: number;
-  precision?: number;
-  wilsonLower?: number;
-  filmsWithApplied: number;
-  films: number;
-};
-
-export type EvalReport = {
-  generatedAt: string;
-  policyVersion: PolicyVersion;
-  targetPrecision: number;
-  films: number;
-  positives: number;
-  negatives: number;
-  moods: EvalMoodReport[];
-  overall: EvalOverall;
-  overallAtSuggested: EvalOverall;
-  versions: Record<string, EvalOverall>;
-};
-
-// Teach: films where the owner and the system disagree, grouped by the two moods in question.
-export type TeachBoundary = { key: string; left: string; right: string };
-
-export type TeachFilm = {
-  jellyfinId: string;
-  title: string;
-  residue?: string;
-  leftProbability?: number;
-  rightProbability?: number;
-  systemPick?: string;
-  adminPick?: string;
-  // The owner's answer: the left slug, the right slug, or `neither`.
-  answer?: string;
-  // Who the probabilities come from: the grader, or AI's own confidence.
-  probabilitySource?: 'classifier' | 'reader';
-};
-
-export type TeachGroup = {
-  boundary: TeachBoundary;
-  leftTitle: string;
-  rightTitle: string;
-  films: TeachFilm[];
-  answered: number;
-  rules: string[];
-};
-
-export type TeachGroups = { groups: TeachGroup[]; guideVersion: number };
-
-export type TeachAccepted = {
-  guideVersion: number;
-  rules: number;
-  regradeStarted: boolean;
-  regradeFilms: number;
-};
-
-export type MoodBuckets = Record<string, { title: string; description: string }>;
-
 export type SyncStatus = {
   isRunning: boolean;
   lastSyncAt?: string;
@@ -318,14 +134,6 @@ export type SyncStatus = {
   errors: string[];
 };
 
-export type ImportProgress = {
-  total: number;
-  processed: number;
-  success: number;
-  fail: number;
-  running: boolean;
-};
-
 export type SettingsInfo = {
   jellyfin_url: string;
   jellyfin_api_key_set: boolean;
@@ -333,8 +141,6 @@ export type SettingsInfo = {
   jellyfin_username?: string;
   anthropic_key_set: boolean;
   omdb_key_set: boolean;
-  jev_key_set: boolean;
-  enable_auto_tagging: boolean;
 };
 
 export type JellyfinTestResult = {

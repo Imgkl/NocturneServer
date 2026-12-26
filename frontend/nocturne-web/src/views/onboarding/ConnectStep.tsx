@@ -72,17 +72,17 @@ export function ConnectStep({ onConnected }: ConnectStepProps) {
           </button>
         </div>
         {discovering && servers.length === 0 && (
-          <div className="flex items-center gap-3 rounded-2xl bg-canvas px-4 py-3.5 text-[13.5px] text-mute">
+          <div className="flex items-center gap-3 rounded-lg bg-canvas px-4 py-3.5 text-[13.5px] text-mute">
             <Spinner size={12} /> Searching…
           </div>
         )}
-        {!discovering && servers.length === 0 && <div className="rounded-2xl bg-canvas px-4 py-3.5 text-[13.5px] text-mute">No server answered. Enter the URL below.</div>}
+        {!discovering && servers.length === 0 && <div className="rounded-lg bg-canvas px-4 py-3.5 text-[13.5px] text-mute">No server answered. Enter the URL below.</div>}
         {servers.length > 0 && (
-          <div className="overflow-hidden rounded-2xl ring-1 ring-line">
+          <div className="overflow-hidden rounded-lg ring-1 ring-line">
             {servers.map((s) => {
               const picked = url === s.address;
               return (
-                <button key={s.id} type="button" onClick={() => setUrl(s.address)} className={cn('flex w-full items-center justify-between gap-3 border-t border-line px-4 py-3.5 text-left first:border-t-0 cursor-pointer', picked ? 'bg-canvas' : 'bg-white hover:bg-[#f7f7f7]')}>
+                <button key={s.id} type="button" onClick={() => setUrl(s.address)} className={cn('flex w-full items-center justify-between gap-3 border-t border-line px-4 py-3.5 text-left first:border-t-0 cursor-pointer', picked ? 'bg-canvas' : 'bg-surface hover:bg-canvas')}>
                   <span className="min-w-0">
                     <span className="block text-[14px] font-medium text-ink">{s.name}</span>
                     <span className="mt-0.5 block truncate text-[12px] text-faint">
@@ -120,7 +120,7 @@ export function ConnectStep({ onConnected }: ConnectStepProps) {
         </div>
       </div>
 
-      {error && <p className="mt-4 rounded-xl bg-[#fff6f2] px-3 py-2 text-[13px] text-bad ring-1 ring-[#f0d6cc]">{error}</p>}
+      {error && <p className="mt-4 rounded-xl bg-bad/10 px-3 py-2 text-[13px] text-bad ring-1 ring-bad/30">{error}</p>}
 
       <div className="mt-7 flex justify-end">
         <Button variant="primary" size="lg" onClick={() => void connect()} disabled={busy || !url || !username}>

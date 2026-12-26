@@ -1,12 +1,9 @@
 export { Badge } from './Badge';
 export { Button } from './Button';
-export { Card } from './Card';
-export { Chip } from './Chip';
 export { Input, Field, inputCls } from './Input';
 export { Dialog } from './Dialog';
 export { Divider } from './Divider';
 export { Empty } from './Empty';
-export { Segmented } from './Segmented';
 export { Select } from './Select';
 export { Spinner } from './Spinner';
 export { Stat, Bar } from './Stat';

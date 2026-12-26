@@ -21,8 +21,8 @@ export function DoneStep({ onOpenLibrary }: DoneStepProps) {
         if (cancelled) return;
         setStatus(s);
         if (!s.isRunning) {
-          const r = await api.movies.listAll(1, 0);
-          if (!cancelled) setMovieCount(r.totalCount);
+          const { films } = await api.films.list();
+          if (!cancelled) setMovieCount(films.length);
           return;
         }
       } catch {
@@ -50,15 +50,15 @@ export function DoneStep({ onOpenLibrary }: DoneStepProps) {
             {status && status.moviesFound > 0 ? `${status.moviesFound.toLocaleString()} films scanned` : 'Scanning the Jellyfin catalog'}
           </div>
           <Button variant="outline" onClick={onOpenLibrary} className="mt-8">
-            Open the library anyway
+            Carry on
           </Button>
         </>
       ) : (
         <>
           <p className="mt-3 text-[15px] text-mute">{movieCount !== null && <>{movieCount.toLocaleString()} films in your catalog.</>}</p>
-          <p className="mt-2 max-w-[380px] text-[13.5px] leading-relaxed text-faint">Add your Anthropic and OMDb keys in Settings when you are ready. Auto-tagging and ratings unlock once they are set.</p>
+          <p className="mt-2 max-w-[380px] text-[13.5px] leading-relaxed text-faint">Add your Anthropic key in Settings. After that every film can be given its moods.</p>
           <Button variant="primary" size="lg" onClick={onOpenLibrary} className="mt-8">
-            Open the library
+            Open Nocturne
           </Button>
         </>
       )}

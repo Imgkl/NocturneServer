@@ -75,7 +75,7 @@ final class EnrichmentService: Sendable {
     /// stores it as the story source flagged `unverified`, and rebuilds the block.
     func generateSynopsis(jellyfinId: String, context: CallContext = .none) async throws -> MovieEnrichment {
         guard let synopsis else { throw EnrichmentError.synopsisUnavailable }
-        guard let key = try await apiKey(), !key.isEmpty else { throw TaggerError.missingAnthropicKey }
+        guard let key = try await apiKey(), !key.isEmpty else { throw MoodError.missingKey }
         let row = try await current(jellyfinId: jellyfinId) ?? MovieEnrichment(jellyfinId: jellyfinId)
         let identity: Identity
         if let json = row.identityJson, let decoded = try? JSONDecoder().decode(Identity.self, from: Data(json.utf8)) {

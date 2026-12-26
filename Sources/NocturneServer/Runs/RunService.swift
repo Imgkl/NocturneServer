@@ -4,12 +4,9 @@ import HummingbirdFluent
 import Logging
 
 enum RunKind: String, Sendable, Codable {
-    case backfill
-    case reprocess
-    case regrade
-    case eval
     case enrichCoverage = "enrich-coverage"
-    case teach
+    case notes
+    case moods
 }
 
 enum RunStatus: String, Sendable, Codable {
@@ -146,23 +143,6 @@ actor RunService {
             out[row.provider, default: 0] += row.costUsd
         }
         return out
-    }
-
-    /// The legacy `/admin/auto-tag/backfill/status` shape, derived from the latest backfill,
-    /// reprocess or regrade run (the three runs that share the tagger's job slot).
-    func backfillStatus() async throws -> BackfillStatus {
-        let latest = try await Run.query(on: fluent.db())
-            .filter(\.$kind ~~ [RunKind.backfill.rawValue, RunKind.reprocess.rawValue, RunKind.regrade.rawValue])
-            .sort(\.$startedAt, .descending)
-            .first()
-        guard let run = latest else {
-            return BackfillStatus(running: false, total: 0, processed: 0, startedAt: nil, cancelled: nil, scope: nil)
-        }
-        let running = run.status == RunStatus.running.rawValue
-        return BackfillStatus(
-            running: running, total: run.total, processed: run.processed, startedAt: run.startedAt,
-            cancelled: running ? run.cancelRequested : (run.status == RunStatus.cancelled.rawValue),
-            scope: Self.params(of: run)["scope"], kind: run.kind, replay: Self.params(of: run)["replay"] == "true")
     }
 
     static func params(of run: Run) -> [String: String] {

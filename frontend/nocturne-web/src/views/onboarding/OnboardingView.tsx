@@ -14,7 +14,7 @@ export function OnboardingView({ onFinished }: OnboardingViewProps) {
   const [step, setStep] = useState<Step>('welcome');
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-white px-5 py-16">
+    <div className="relative flex min-h-screen items-center justify-center bg-surface px-5 py-16">
       <StepPips step={step} />
       <div key={step} className="rise flex w-full justify-center">
         {step === 'welcome' && <WelcomeStep onStart={() => setStep('connect')} />}
@@ -31,7 +31,7 @@ function StepPips({ step }: { step: Step }) {
   return (
     <div className="fixed left-1/2 top-8 flex -translate-x-1/2 gap-1.5" style={{ top: 'calc(32px + env(safe-area-inset-top, 0px))' }}>
       {order.map((s, i) => (
-        <span key={s} className={cn('block h-1.5 rounded-full transition-all duration-300', i === active ? 'w-6 bg-ink' : 'w-1.5 bg-line-2')} aria-current={i === active ? 'step' : undefined} />
+        <span key={s} className={cn('block h-1.5 rounded-md transition-all duration-300', i === active ? 'w-6 bg-ink' : 'w-1.5 bg-line-2')} aria-current={i === active ? 'step' : undefined} />
       ))}
     </div>
   );

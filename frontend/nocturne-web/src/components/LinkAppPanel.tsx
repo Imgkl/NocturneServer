@@ -32,7 +32,7 @@ export function LinkAppPanel() {
 
   return (
     <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start sm:gap-8">
-      <div className="rounded-2xl bg-white p-3 shadow-card">
+      <div className="rounded-lg bg-white p-3">
         <QRCodeSVG value={url} size={176} level="M" />
       </div>
       <div className="min-w-0">

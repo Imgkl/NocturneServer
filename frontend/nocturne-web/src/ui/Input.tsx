@@ -1,9 +1,10 @@
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { cn } from '../lib/cn';
 
+// Below 16px a phone zooms in on it.
 // The one input look: soft grey at rest, white with a hairline ring when focused.
 export const inputCls =
-  'h-9 w-full rounded-xl bg-canvas px-3 text-[13.5px] text-ink outline-none ring-1 ring-inset ring-transparent transition placeholder:text-faint focus:bg-white focus:ring-line-2 disabled:opacity-50';
+  'h-11 w-full rounded-md bg-canvas px-3 text-[16px] sm:h-9 sm:text-[13.5px] text-ink outline-none ring-1 ring-inset ring-transparent transition placeholder:text-faint focus:bg-surface focus:ring-line-2 disabled:opacity-50';
 
 export function Field({ label, hint, htmlFor, children }: { label: ReactNode; hint?: ReactNode; htmlFor?: string; children: ReactNode }) {
   return (

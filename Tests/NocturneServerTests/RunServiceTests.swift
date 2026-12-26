@@ -17,7 +17,7 @@ import Testing
             #expect(try await runs.running()?.id == id)
 
             await #expect(throws: RunError.self) {
-                _ = try await runs.start(kind: .backfill, trigger: .manual, total: 1)
+                _ = try await runs.start(kind: .moods, trigger: .manual, total: 1)
             }
 
             try await runs.tick(id, processed: 3, stats: ["english_plot": 2, "no_plot": 1])
@@ -38,15 +38,15 @@ import Testing
             #expect(try await !runs.requestCancel(id))
 
             // A new run can start once the previous one finished.
-            let second = try await runs.start(kind: .backfill, trigger: .scheduled, total: 1)
-            #expect(try await runs.latest(kind: .backfill)?.id == second.id)
+            let second = try await runs.start(kind: .moods, trigger: .scheduled, total: 1)
+            #expect(try await runs.latest(kind: .moods)?.id == second.id)
         }
     }
 
     @Test func abortEndsRunAsErrorAndStopsClaims() async throws {
         try await withTestFluent { fluent in
             let runs = RunService(fluent: fluent, logger: Logger(label: "test"))
-            let id = try await runs.start(kind: .backfill, trigger: .realtime, total: 5).requireID()
+            let id = try await runs.start(kind: .moods, trigger: .realtime, total: 5).requireID()
             try await runs.abort(id, reason: "auth")
             let run = try #require(try await runs.get(id))
             #expect(run.status == "error")
@@ -58,7 +58,7 @@ import Testing
     @Test func staleRunsAreMarkedOnBoot() async throws {
         try await withTestFluent { fluent in
             let runs = RunService(fluent: fluent, logger: Logger(label: "test"), staleAfter: 600)
-            let fresh = try await runs.start(kind: .backfill, trigger: .manual, total: 1)
+            let fresh = try await runs.start(kind: .moods, trigger: .manual, total: 1)
             #expect(try await runs.markStaleOnBoot(now: Date()) == 0)
             #expect(try await runs.get(try fresh.requireID())?.status == "running")
 
@@ -71,38 +71,20 @@ import Testing
         }
     }
 
-    @Test func costByProviderAndBackfillStatusView() async throws {
+    @Test func costIsSummedPerProvider() async throws {
         try await withTestFluent { fluent in
             let runs = RunService(fluent: fluent, logger: Logger(label: "test"))
-            #expect(try await runs.backfillStatus().running == false)
-
-            let run = try await runs.start(kind: .backfill, trigger: .manual, total: 40)
-            let id = try run.requireID()
+            let id = try (try await runs.start(kind: .moods, trigger: .manual, total: 40)).requireID()
             for (provider, cost) in [("anthropic", 0.01), ("anthropic", 0.02), ("wikimedia", 0.0)] {
                 try await ApiCall(runId: id, decisionId: nil, provider: provider, endpoint: "/", model: nil, attempt: 1, httpStatus: 200, durationMs: 1, unitsJson: "{}", costUsd: cost).save(on: fluent.db())
             }
             try await runs.tick(id, processed: 12)
-
-            let status = try await runs.backfillStatus()
-            #expect(status.running)
-            #expect(status.total == 40)
-            #expect(status.processed == 12)
-            #expect(status.cancelled == false)
-
+            #expect(try await runs.latest(kind: .moods)?.processed == 12)
             try await runs.finish(id, status: .done)
             let finished = try #require(try await runs.get(id))
             let cost = try JSONDecoder().decode([String: Double].self, from: Data(finished.costJson.utf8))
             #expect(abs((cost["anthropic"] ?? 0) - 0.03) < 1e-9)
             #expect(cost["wikimedia"] == 0)
-            #expect(try await runs.backfillStatus().running == false)
-            #expect(try await runs.backfillStatus().kind == "backfill")
-
-            // A regrade run shows in the same status, with its kind.
-            let regrade = try await runs.start(kind: .regrade, trigger: .manual, total: 3)
-            let regradeStatus = try await runs.backfillStatus()
-            #expect(regradeStatus.running && regradeStatus.kind == "regrade" && regradeStatus.total == 3)
-            try await runs.finish(try regrade.requireID(), status: .done)
-            #expect(try await runs.backfillStatus().running == false)
         }
     }
 }

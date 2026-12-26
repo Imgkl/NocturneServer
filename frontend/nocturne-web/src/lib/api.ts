@@ -1,29 +1,20 @@
 import type {
-  AdminMovieApi,
-  BackfillScope,
-  BackfillStatusApi,
   CoverageStatus,
   DiscoveredServer,
   EnrichmentRow,
   EnrichmentSummary,
-  EvalReport,
-  GuideResponse,
+  Film,
+  FilmDetail,
   JellyfinConnectResult,
   JellyfinTestResult,
-  JevTestResult,
-  ModelSettings,
-  ModelSettingsUpdate,
-  MoodBuckets,
+  Mood,
+  MoodDetail,
+  MoodStatus,
   OnboardingStatus,
   SettingsInfo,
+  Taste,
+  Spending,
   SyncStatus,
-  TagSuggestionApi,
-  TeachAccepted,
-  TeachGroups,
-  VerifyMode,
-  VerifySample,
-  VerifySaved,
-  VerifyScope,
   WorklistFilter,
 } from './types';
 
@@ -58,6 +49,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) throw new ApiError(res.status, await res.text());
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -105,71 +97,39 @@ const enc = encodeURIComponent;
 
 export const api = {
   moods: {
-    list: () => get<{ moods: MoodBuckets }>('/moods'),
+    list: () => get<{ moods: Mood[] }>('/moods').then((r) => r.moods),
+    get: (slug: string) => get<MoodDetail>(`/moods/${enc(slug)}`),
+    add: (body: { title: string; ask: string; test: string }) => post<Mood>('/moods', body),
+    save: (slug: string, body: { title: string; ask: string; test: string }) => put<Mood>(`/moods/${enc(slug)}`, body),
+    remove: (slug: string) => del<void>(`/moods/${enc(slug)}`),
   },
-  movies: {
-    listAll: (limit = 10000, offset = 0) =>
-      get<{ items: AdminMovieApi[]; totalCount: number }>(
-        `/admin/movies?limit=${limit}&offset=${offset}`,
-      ),
-    updateTags: (jellyfinId: string, tagSlugs: string[], replaceAll: boolean) =>
-      put(`/movies/${jellyfinId}/tags`, { tagSlugs, replaceAll }),
-    autoTag: (jellyfinId: string) =>
-      post<TagSuggestionApi>(`/movies/${jellyfinId}/auto-tag`, {}),
-    // The film's newest decision row of any status: what AI last decided and why.
-    latestSuggestion: (jellyfinId: string) => getOrNull<TagSuggestionApi>(`/admin/movies/${enc(jellyfinId)}/suggestion`),
+  films: {
+    list: () => get<{ films: Film[] }>('/films'),
+    get: (id: string) => get<FilmDetail>(`/films/${enc(id)}`),
+    // The owner's word on one film: it has this mood, or it hasn't.
+    give: (id: string, slug: string) => put<FilmDetail>(`/films/${enc(id)}/moods/${enc(slug)}`),
+    take: (id: string, slug: string) => del<FilmDetail>(`/films/${enc(id)}/moods/${enc(slug)}`),
   },
-  // The spot check: a seeded random sample of tagged films, judged mood by mood.
-  verify: {
-    sample: (n = 30, scope: VerifyScope = 'watched', mode: VerifyMode = 'tagged', seed?: string) =>
-      get<VerifySample>(`/admin/verify/sample?n=${n}&scope=${scope}&mode=${mode}${seed ? `&seed=${enc(seed)}` : ''}`),
-    save: (jellyfinId: string, wrong: string[], add: string[] = []) => post<VerifySaved>('/admin/verify', { jellyfinId, wrong, add }),
-  },
-  suggestions: {
-    listPending: () =>
-      get<{ items: TagSuggestionApi[] }>('/admin/suggestions?status=pending'),
-    approve: (id: string, overrideTags?: string[]) =>
-      post(`/admin/suggestions/${id}/approve`, overrideTags ? { tags: overrideTags } : undefined),
-    reject: (id: string) => post(`/admin/suggestions/${id}/reject`),
+  engine: {
+    status: () => get<MoodStatus>('/admin/moods/status'),
+    run: (body: { moods?: string[]; resume?: boolean }) => post<MoodStatus>('/admin/moods/run', body),
+    cancel: () => post<MoodStatus>('/admin/moods/cancel'),
+    goBack: () => post<MoodStatus>('/admin/moods/go-back'),
+    taste: () => get<Taste>('/admin/moods/taste'),
+    follow: (letterboxd: string) => post<Taste>('/admin/moods/taste', { letterboxd }),
   },
   settings: {
     info: () => get<SettingsInfo>('/settings/info'),
     saveAnthropicKey: (key: string) => post('/settings/keys', { anthropic_api_key: key }),
     saveOmdbKey: (key: string) => post('/settings/keys', { omdb_api_key: key }),
-    saveJevKey: (key: string) => post('/settings/keys', { jev_api_key: key }),
-    // One small classification with the stored key.
-    testJev: () => post<JevTestResult>('/settings/jev-test'),
-    setAutoTagging: (enabled: boolean) => post('/settings/keys', { enable_auto_tagging: enabled }),
-    clearMovies: () => post('/settings/clear-movies'),
     saveJellyfin: (url: string, username: string, password: string) =>
       post<JellyfinConnectResult>('/settings/jellyfin', {
         jellyfin_url: url,
         jellyfin_username: username,
         jellyfin_password: password,
       }),
-    models: () => get<ModelSettings>('/settings/models'),
-    saveModels: (update: ModelSettingsUpdate) => post<ModelSettings>('/settings/models', update),
-  },
-  // The guide AI reads on every film: the manual text and the learned rules.
-  guide: {
-    get: () => get<GuideResponse>('/settings/guide'),
-    save: (manual: string) => put<GuideResponse>('/settings/guide', { manual }),
-    reset: () => put<GuideResponse>('/settings/guide/reset'),
-    removeLearned: (index: number) => del<GuideResponse>(`/settings/guide/learned/${index}`),
-  },
-  // The eval replays the policy over the owner's decisions; 404 before the first run.
-  eval: {
-    latest: () => getOrNull<EvalReport>('/admin/eval'),
-    run: () => post<EvalReport>('/admin/eval'),
-    acceptFloors: () => post<{ floors: Record<string, number> }>('/admin/eval/accept-floors'),
-  },
-  teach: {
-    groups: () => get<TeachGroups>('/admin/teach'),
-    answer: (jellyfinId: string, boundary: string, answer: string) =>
-      post<{ ok: boolean; answer: string }>('/admin/teach/answer', { jellyfinId, boundary, answer }),
-    // The strong model drafts up to three rules from the answers (about $0.05).
-    previewRules: (boundary: string) => post<{ rules: string[] }>('/admin/teach/rules/preview', { boundary }),
-    acceptRules: (boundary: string, rules: string[]) => post<TeachAccepted>('/admin/teach/rules/accept', { boundary, rules }),
+    spending: () => get<Spending>('/settings/models'),
+    saveSpending: (update: { monthly_budget_usd?: number; model_fallback?: boolean }) => post<Spending>('/settings/models', update),
   },
   sync: {
     status: () => get<SyncStatus>('/sync/status'),
@@ -181,17 +141,6 @@ export const api = {
   },
   onboarding: {
     status: () => get<OnboardingStatus>('/onboarding/status'),
-  },
-  backfill: {
-    start: (scope: BackfillScope = 'all') => post<BackfillStatusApi>('/admin/auto-tag/backfill', { scope }),
-    reprocessAll: (scope: BackfillScope = 'all') =>
-      post<BackfillStatusApi>('/admin/auto-tag/reprocess-all', { scope }),
-    // The grader and the policy again over films with a stored AI answer; AI is not called.
-    regrade: (scope: BackfillScope = 'all') => post<BackfillStatusApi>('/admin/auto-tag/regrade', { scope }),
-    // The policy again over the stored answers: no AI call, no grader call. For a floor change.
-    replay: (scope: BackfillScope = 'all') => post<BackfillStatusApi>('/admin/auto-tag/replay', { scope }),
-    cancel: () => post<BackfillStatusApi>('/admin/auto-tag/cancel'),
-    status: () => get<BackfillStatusApi>('/admin/auto-tag/backfill/status'),
   },
   // Story sources: Wikipedia plot, reception and awards per film, and the coverage run that
   // fills them for the whole library.
@@ -218,9 +167,8 @@ export const api = {
     lanAddress: () => get<{ url: string | null }>('/admin/lan-address'),
   },
   data: {
-    export: () => get<Record<string, string[]>>('/data/export'),
-    import: (map: Record<string, unknown>, replaceAll: boolean) =>
-      post('/data/import', { map, replaceAll }),
+    export: () => get<unknown>('/data/export'),
+    import: (backup: unknown) => post('/data/import', backup),
   },
 };
 

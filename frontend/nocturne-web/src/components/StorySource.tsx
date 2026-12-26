@@ -69,7 +69,7 @@ export function StorySource({ jellyfinId, title, year }: StorySourceProps) {
   }
 
   const generateSynopsis = () => {
-    if (!confirm('Ask the strong model to write a spoiler synopsis with web search? About $0.05 to $0.10. The text is marked unverified and its moods always go to review.')) return;
+    if (!confirm('Let AI look the story up on the web? It costs about $0.05 to $0.10.')) return;
     void run('synopsis', () => api.enrichment.synopsis(jellyfinId));
   };
 
@@ -80,13 +80,12 @@ export function StorySource({ jellyfinId, title, year }: StorySourceProps) {
   const canGenerate = !!row && !row.plotFound;
 
   return (
-    <section className="rounded-[20px] bg-white p-4 shadow-card sm:p-5">
+    <section>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-[14.5px] font-semibold tracking-[-0.015em] text-ink">Story source</h3>
         <div className="flex flex-wrap gap-1.5">
           {loading && <Badge tone="muted">loading</Badge>}
           {row === null && !loading && <Badge tone="muted">not fetched</Badge>}
-          {row?.unverified && <Badge tone="warn">unverified source</Badge>}
+          {row?.unverified && <Badge tone="warn">found on the web</Badge>}
           {row && !row.unverified && isVerified(row.source) && (
             <Badge tone="good">
               <Check size={11} strokeWidth={3} /> verified
@@ -102,7 +101,7 @@ export function StorySource({ jellyfinId, title, year }: StorySourceProps) {
           <p className="mt-2 text-[13.5px] text-ink">{sourceLine(row, title, year)}</p>
           <p className="mt-0.5 text-[12.5px] text-mute">
             {[fetched ? `Fetched ${fetched}` : null, awards ? `Awards: ${awards}` : null].filter(Boolean).join(' · ')}
-            {row?.unverified && <span>{fetched || awards ? ' · ' : ''}Moods from this text always go to review. Link a Wikipedia page to replace it.</span>}
+            {row?.unverified && <span>{fetched || awards ? ' · ' : ''}Pick a Wikipedia page to replace it.</span>}
           </p>
           {row?.error && <p className="mt-1 break-words text-[12.5px] text-bad">{row.error}</p>}
           {error && <p className="mt-1 break-words text-[12.5px] text-bad">{error}</p>}
@@ -115,8 +114,8 @@ export function StorySource({ jellyfinId, title, year }: StorySourceProps) {
               {busy === 'refresh' ? 'Refreshing…' : 'Refresh'}
             </Button>
             {canGenerate && (
-              <Button variant="outline" size="sm" onClick={generateSynopsis} disabled={busy !== null} title="Strong model with web search, about $0.05 to $0.10. Marked unverified.">
-                {busy === 'synopsis' ? 'Writing…' : 'Generate synopsis'}
+              <Button variant="outline" size="sm" onClick={generateSynopsis} disabled={busy !== null} title="About $0.05 to $0.10">
+                {busy === 'synopsis' ? 'Looking…' : 'Look it up on the web'}
               </Button>
             )}
             {plotWords > 0 && (
@@ -150,7 +149,7 @@ export function StorySource({ jellyfinId, title, year }: StorySourceProps) {
           )}
 
           {spoilersOpen && row?.plotText && (
-            <div className="mt-3 max-h-56 overflow-y-auto overscroll-contain rounded-2xl bg-canvas px-4 py-3">
+            <div className="mt-3 max-h-56 overflow-y-auto overscroll-contain rounded-lg bg-canvas px-4 py-3">
               {row.leadText && (
                 <>
                   <div className="mb-1 text-[12px] font-semibold text-mute">Lead</div>

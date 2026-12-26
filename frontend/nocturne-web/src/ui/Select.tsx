@@ -21,8 +21,8 @@ export function Select<T extends string>({ value, options, onChange, label, clas
         value={value}
         onChange={(e) => onChange(e.target.value as T)}
         className={cn(
-          'cursor-pointer appearance-none bg-canvas text-[13.5px] font-medium text-ink outline-none transition hover:bg-[#ececec] focus-visible:ring-2 focus-visible:ring-ink',
-          block ? 'h-9 w-full rounded-xl pl-3 pr-9' : 'h-9 rounded-full pl-3.5 pr-9',
+          'cursor-pointer appearance-none bg-canvas text-[13.5px] font-medium text-ink outline-none transition hover:bg-canvas-2 focus-visible:ring-2 focus-visible:ring-ink',
+          block ? 'h-11 w-full sm:h-9 rounded-md pl-3 pr-9' : 'h-9 rounded-md pl-3.5 pr-9',
         )}
       >
         {options.map(([v, l]) => (

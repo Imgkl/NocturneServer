@@ -4,30 +4,31 @@ import WebSocketKit
 import NIOCore
 import NIOHTTP1
 
-/// Background service that listens to Jellyfin WebSocket `/socket` for real-time library changes
-/// and applies them to the local database by upserting new/updated items and deleting removed ones.
+/// Listens to Jellyfin's `/socket` and refreshes the film list on every connect and every library
+/// change. The announced ids are not used as films: they also cover episodes and folders.
 final class JellyfinRealtimeService: @unchecked Sendable {
     private let config: NocturneConfiguration
     private let movieService: MovieService
-    private let pipeline: TaggerPipeline
+    private let notes: NotesJob
     private let eventLoopGroup: EventLoopGroup
     private let logger: Logger
 
     private var socket: WebSocket?
     private var running = false
 
-    // No additional debounce; Jellyfin already batches LibraryChanged
+    /// Ids Jellyfin says were updated; empty for a plain refresh. One consumer, so refreshes never overlap.
+    private let changes = AsyncStream<[String]>.makeStream()
 
     init(
         config: NocturneConfiguration,
         movieService: MovieService,
-        pipeline: TaggerPipeline,
+        notes: NotesJob,
         eventLoopGroup: EventLoopGroup,
         logger: Logger
     ) {
         self.config = config
         self.movieService = movieService
-        self.pipeline = pipeline
+        self.notes = notes
         self.eventLoopGroup = eventLoopGroup
         self.logger = Logger(label: "JellyfinRealtime")
     }
@@ -36,10 +37,12 @@ final class JellyfinRealtimeService: @unchecked Sendable {
         guard !running else { return }
         running = true
         Task { await self.runLoop() }
+        Task { await self.refreshLoop() }
     }
 
     func stop() async {
         running = false
+        changes.continuation.finish()
         do { try await socket?.close() } catch { }
         socket = nil
     }
@@ -55,7 +58,7 @@ final class JellyfinRealtimeService: @unchecked Sendable {
         var comps = URLComponents()
         comps.path = "/socket"
         var q: [URLQueryItem] = [
-            URLQueryItem(name: "api_key", value: config.jellyfinApiKey),
+            URLQueryItem(name: "ApiKey", value: config.jellyfinApiKey),  // Jellyfin 12 refuses the older `api_key`
             URLQueryItem(name: "deviceId", value: "Nocturne-\(UUID().uuidString)"),
             URLQueryItem(name: "format", value: "json")
         ]
@@ -94,10 +97,14 @@ final class JellyfinRealtimeService: @unchecked Sendable {
                         ws.onText { [weak self] (_: WebSocket, text: String) in
                             Task { await self?.handleText(text) }
                         }
-                        // Enable built-in automatic pings (keepalive)
+                        // Jellyfin ignores WebSocket pings and drops a client that stays silent for
+                        // a minute, so its own KeepAlive message is needed as well.
                         ws.pingInterval = .seconds(30)
-                        self.sendSessionsStart(ws: ws)
+                        let keepAlive = ws.eventLoop.scheduleRepeatedTask(initialDelay: .seconds(1), delay: .seconds(25)) { _ in
+                            ws.send("{\"MessageType\":\"KeepAlive\"}")
+                        }
                         ws.onClose.whenComplete { _ in
+                            keepAlive.cancel()
                             closePromise.succeed(())
                         }
                     }.get()
@@ -109,6 +116,8 @@ final class JellyfinRealtimeService: @unchecked Sendable {
                 }
                 // Reset backoff only after successful connect
                 backoff = 1
+                // Changes made while the socket was down are never sent again.
+                changes.continuation.yield([])
 
                 // Wait for close
                 try await closePromise.futureResult.get()
@@ -127,14 +136,6 @@ final class JellyfinRealtimeService: @unchecked Sendable {
         }
     }
 
-    // Using ws.pingInterval for keepalive; no manual ping loop needed
-
-    private func sendSessionsStart(ws: WebSocket) {
-        // Ask server to start sending session messages; harmless if ignored
-        let payload = "{\"MessageType\":\"SessionsStart\"}"
-        ws.send(payload)
-    }
-
     private func handleText(_ text: String) async {
         guard let data = text.data(using: .utf8) else { return }
         do {
@@ -145,15 +146,7 @@ final class JellyfinRealtimeService: @unchecked Sendable {
             switch type {
             case "LibraryChanged":
                 guard let dataObj = dict["Data"] as? [String: Any] else { return }
-                let added = (dataObj["ItemsAdded"] as? [String]) ?? []
-                let updated = (dataObj["ItemsUpdated"] as? [String]) ?? []
-                let removed = (dataObj["ItemsRemoved"] as? [String]) ?? []
-                let addUpdSet = Set(added + updated)
-                let removedSet = Set(removed)
-                let finalAddUpd = Array(addUpdSet.subtracting(removedSet))
-                Task { [weak self] in
-                    await self?.processChanges(addUpd: finalAddUpd, removed: Array(removedSet))
-                }
+                changes.continuation.yield((dataObj["ItemsUpdated"] as? [String]) ?? [])
             default:
                 // Ignore other message types
                 break
@@ -163,30 +156,13 @@ final class JellyfinRealtimeService: @unchecked Sendable {
         }
     }
 
-    private func processChanges(addUpd: [String], removed: [String]) async {
-        if addUpd.isEmpty && removed.isEmpty { return }
-        logger.info("Realtime: processing changes added/updated=\(addUpd.count) removed=\(removed.count)")
-
-        // 1) Process removals first — drops the jellyfin_id FK stub and cascades movie_tags.
-        for id in removed {
+    private func refreshLoop() async {
+        for await updated in changes.stream {
             do {
-                let ok = try await movieService.deleteMovieByJellyfinId(id)
-                if ok { logger.info("Realtime: deleted \(id)") }
+                _ = try await movieService.syncWithJellyfin()
+                for id in updated where try await movieService.isInLibrary(id) { await notes.note(id) }
             } catch {
-                logger.error("Realtime: delete failed for \(id): \(error)")
-            }
-        }
-
-        // 2) Upsert stubs for new/updated items (ID + last_seen_at only),
-        //    then enqueue a Claude suggestion if auto-tagging is on.
-        for id in addUpd {
-            do {
-                _ = try await movieService.upsertJellyfinId(id)
-                if config.enableAutoTagging {
-                    pipeline.tagInBackground(jellyfinId: id, trigger: .realtime)
-                }
-            } catch {
-                logger.error("Realtime: upsert failed for \(id): \(error)")
+                logger.error("Realtime: refresh failed: \(error)")
             }
         }
     }

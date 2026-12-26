@@ -103,3 +103,29 @@ People.
 == Accolades ==
 Won a prize.
 """
+
+/// Scripted story source for note and mood tests.
+final class ScriptedEnricher: Enriching, @unchecked Sendable {
+    var source: EnrichmentSource = .wikipedia
+    var textBlock: String? = "# Identity\nTitle: Heat (1995)\n\n# Plot (Wikipedia, full, contains spoilers)\nA thief and a cop."
+    var identityJson: String? = nil
+    var error: Error? = nil
+    private let lock = NSLock()
+    private var calls: [String] = []
+
+    var enrichCalls: [String] { lock.withLock { calls } }
+
+    func enrich(jellyfinId: String, item: BaseItemDto?, force: Bool, context: CallContext) async throws -> MovieEnrichment {
+        lock.withLock { calls.append(jellyfinId) }
+        if let error { throw error }
+        let row = MovieEnrichment(jellyfinId: jellyfinId)
+        row.source = source.rawValue
+        row.unverified = source == .model
+        row.plotFound = textBlock != nil && source != .none
+        row.textBlock = textBlock
+        row.identityJson = identityJson
+        row.inputHash = textBlock.map(TextBlockBuilder.sha256Hex)
+        row.enrichVersion = TextBlockBuilder.version
+        return row
+    }
+}

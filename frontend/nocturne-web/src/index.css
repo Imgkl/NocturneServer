@@ -1,102 +1,81 @@
 @import "tailwindcss";
 
 @theme {
-  /* X-Cache Live's language: pure white page, soft grey fills, ink text, pills and 24px cards. */
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --color-bg: #ffffff;
-  --color-surface: #ffffff;
-  --color-canvas: #f3f3f3;
-  --color-canvas-2: #e9e9e9;
-  --color-ink: #111111;
-  --color-ink-2: #2b2b2b;
-  --color-mute: #6e6e6e;
-  --color-faint: #a1a1a1;
-  --color-line: #ededed;
-  --color-line-2: #dcdcdc;
-  --color-accent: #1f5eff;
-  --color-accent-soft: #eaf0ff;
-  --color-good: #0e8a4a;
-  --color-new: #16b364;
-  --color-bad: #c4320a;
+  /* No colour of its own: the posters bring it. */
+  --color-bg: #0c0c0c;
+  --color-surface: #141414;
+  --color-canvas: #1e1e1e;
+  --color-canvas-2: #2b2b2b;
+  --color-ink: #f2f2f2;
+  --color-ink-2: #cecece;
+  --color-mute: #a1a1a1;
+  --color-faint: #828282;
+  --color-line: #212121;
+  --color-line-2: #363636;
+  --color-on-ink: #0c0c0c;
+  --color-good: #63cf97;
+  --color-bad: #ff8464;
 
-  /* Names the older screens still use, mapped onto the same palette. */
-  --color-border: #ededed;
-  --color-border-hover: #dcdcdc;
-  --color-muted: #6e6e6e;
-  --color-text: #111111;
-  --color-text-dim: #2b2b2b;
-  --color-danger: #c4320a;
-
-  --shadow-card: 0 0 0 1px rgba(0, 0, 0, 0.055), 0 1px 2px rgba(0, 0, 0, 0.03), 0 12px 32px -20px rgba(0, 0, 0, 0.1);
-  --shadow-lift: 0 2px 6px rgba(0, 0, 0, 0.05), 0 22px 48px -18px rgba(0, 0, 0, 0.22);
-  --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 24px 60px -16px rgba(0, 0, 0, 0.25);
-  --shadow-modal: 0 40px 100px -24px rgba(0, 0, 0, 0.45);
+  --shadow-modal: 0 32px 90px -20px #000;
   --ease-out-soft: cubic-bezier(0.2, 0.75, 0.2, 1);
 }
 
-html, body, #root { min-height: 100%; background: #fff; }
+:root { color-scheme: dark; }
+html, body, #root { min-height: 100%; background: var(--color-bg); }
 body {
   margin: 0;
   font-family: var(--font-sans);
+  font-size: 13.5px;
+  letter-spacing: -0.15px;
   color: var(--color-ink);
-  font-feature-settings: "ss01";
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
 }
-::selection { background: #111; color: #fff; }
-:focus-visible { outline: 2px solid #111; outline-offset: 2px; }
-.no-ring:focus-visible { outline: none; }
+::selection { background: var(--color-ink); color: var(--color-on-ink); }
+@layer base { :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; } }
+.pane { scrollbar-width: thin; scrollbar-color: #333 transparent; }
 
-.display { letter-spacing: -0.035em; line-height: 1.02; font-weight: 640; }
-.heading { letter-spacing: -0.022em; }
+/* Light through a mood's own posters: a few pixels of each, spread wide, with film grain on top. */
+.light canvas {
+  position: absolute;
+  inset: -60px;
+  width: calc(100% + 120px);
+  height: calc(100% + 120px);
+  filter: blur(36px) saturate(1.75) contrast(1.1);
+  transition: opacity 0.7s ease;
+}
+.light::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+  opacity: 0.8;
+}
 
-/* Utilities */
-.no-scrollbar::-webkit-scrollbar { display: none; }
-.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-.rail-mask-end { -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 72px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 72px), transparent 100%); }
-.rail-mask-start { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 72px, #000 100%); mask-image: linear-gradient(90deg, transparent 0, #000 72px, #000 100%); }
-.rail-mask-both { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 72px, #000 calc(100% - 72px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 72px, #000 calc(100% - 72px), transparent 100%); }
-
-/* Motion: one soft ease, short, and nothing under reduced motion. */
-@keyframes pop { from { opacity: 0; transform: scale(0.94) translateY(10px); } to { opacity: 1; transform: none; } }
-.pop-in { animation: pop 0.45s var(--ease-out-soft) both; }
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.rise { animation: rise 0.5s var(--ease-out-soft) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise 0.32s var(--ease-out-soft) both; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 .fade-in { animation: fade 0.2s ease both; }
-@keyframes modal { from { opacity: 0; transform: translateY(16px) scale(0.985); } to { opacity: 1; transform: none; } }
-.modal-in { animation: modal 0.32s var(--ease-out-soft) both; }
-@keyframes sheet-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes sheet-up { from { transform: translateY(32px); opacity: 0; } to { transform: none; opacity: 1; } }
-.sheet-in { animation: sheet-in 0.32s var(--ease-out-soft) both; }
-@media (max-width: 639px) { .sheet-in { animation-name: sheet-up; } }
-@keyframes row-out { to { opacity: 0; transform: translateX(24px); height: 0; margin: 0; padding-top: 0; padding-bottom: 0; } }
-.row-out { animation: row-out 0.28s var(--ease-out-soft) both; overflow: hidden; }
-@keyframes popmenu { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
-.pop-menu { animation: popmenu 0.18s var(--ease-out-soft) both; transform-origin: top right; }
-@keyframes card-enter { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
-.card-enter { animation: card-enter 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-@keyframes indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
-.indeterminate { animation: indeterminate 1.3s ease-in-out infinite; }
-@keyframes count-pop { 0% { transform: translateY(0); } 30% { transform: translateY(-3px); color: #16b364; } 100% { transform: translateY(0); } }
-.count-pop { display: inline-block; animation: count-pop 620ms var(--ease-out-soft); }
-/* Page changes cross-fade with a small rise; the header and the tab row stay put (their underline slides). */
-@keyframes vt-out { to { opacity: 0; transform: translateY(-6px); } }
-@keyframes vt-in { from { opacity: 0; transform: translateY(10px); } }
-::view-transition-old(root) { animation: vt-out 160ms ease both; }
-::view-transition-new(root) { animation: vt-in 300ms var(--ease-out-soft) 60ms both; }
-::view-transition-group(header), ::view-transition-group(tabs) { animation-duration: 0s; }
-@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
-.skel { background: linear-gradient(90deg, #f1f1f1 25%, #f8f8f8 50%, #f1f1f1 75%); background-size: 200% 100%; animation: shimmer 1.4s ease infinite; border-radius: 16px; }
+@keyframes modal { from { opacity: 0; transform: translateY(12px) scale(0.985); } to { opacity: 1; transform: none; } }
+.modal-in { animation: modal 0.26s var(--ease-out-soft) backwards; }
+@keyframes sheet { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* Not held after it ends, so a finger can move the sheet. */
+.sheet-in { animation: sheet 0.28s var(--ease-out-soft) backwards; touch-action: pan-y; }
 
-/* Poster images fade in once loaded. */
-.img-fade { opacity: 0; transition: opacity 0.45s ease, transform 0.6s var(--ease-out-soft); }
-.img-fade.loaded { opacity: 1; }
+/* White, then dark: it shows on any poster. */
+.picked { box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 5px #0c0c0c; }
+.frame { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); }
+.group:hover .frame { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.45); }
+
+/* Long walls only lay out what is on screen. */
+.lazy-tile { content-visibility: auto; contain-intrinsic-size: auto 330px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
-  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 }

@@ -43,14 +43,13 @@ struct PriceTable: Sendable {
     static let current = PriceTable(entries: [
         "anthropic/claude-haiku-5-5": ModelPrice(inputPerM: 0.10, outputPerM: 0.50, cacheReadPerM: 0.01, cacheWritePerM: 0.125, checkedOn: "2026-10-21"),
         "anthropic/claude-sonnet-5-5": ModelPrice(inputPerM: 2.00, outputPerM: 10.00, cacheReadPerM: 0.20, cacheWritePerM: 2.50, checkedOn: "2026-10-21"),
+        "anthropic/claude-sonnet-5-6": ModelPrice(inputPerM: 2.00, outputPerM: 10.00, cacheReadPerM: 0.10, cacheWritePerM: 2.50, checkedOn: "2026-12-10"),
+        "anthropic/claude-opus-5-6": ModelPrice(inputPerM: 4.00, outputPerM: 20.00, cacheReadPerM: 0.20, cacheWritePerM: 5.00, checkedOn: "2026-12-10"),
         "anthropic/claude-opus-5-5": ModelPrice(inputPerM: 4.00, outputPerM: 20.00, cacheReadPerM: 0.20, cacheWritePerM: 5.00, checkedOn: "2026-10-21"),
         "anthropic/claude-opus-4-7": ModelPrice(inputPerM: 5.00, outputPerM: 25.00, cacheReadPerM: 0.50, cacheWritePerM: 6.25, checkedOn: "2026-10-21"),
         // Web search is billed per search on top of tokens. Price not confirmed yet; recorded as
         // `searches` in units so it can be re-costed once the number is in.
         "anthropic/web_search": ModelPrice(perSearch: 0, checkedOn: "unverified"),
-        // TypeSafe Jev: input tokens only, published $0.042 per million (X-Cache's price table, 9 Oct 2026).
-        "typesafe/jev-1.13.0": ModelPrice(inputPerM: 0.042, checkedOn: "2026-10-09"),
-        "typesafe": ModelPrice(inputPerM: 0.042, checkedOn: "2026-10-09"),
         "wikimedia": ModelPrice(checkedOn: "2026-10-21"),
         "wikidata": ModelPrice(checkedOn: "2026-10-21"),
         "omdb": ModelPrice(checkedOn: "2026-10-21"),
