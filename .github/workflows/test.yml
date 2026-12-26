@@ -1,19 +1,40 @@
 name: test
 
+# Every push and pull request, and once more before a release.
 on:
   pull_request:
   push:
     branches: ["**"]
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   swift:
-    name: Build and test (Linux)
+    name: Server (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: swift:6.1
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Build
-        run: swift build
-      - name: Test
-        run: swift test
+      - uses: actions/checkout@v7
+      - run: swift build --build-tests
+      - run: swift test --skip-build
+
+  web:
+    name: Page
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend/nocturne-web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/nocturne-web/package-lock.json
+      - run: npm ci
+      - run: npx tsc -p tsconfig.app.json --noEmit
+      - run: npm run build

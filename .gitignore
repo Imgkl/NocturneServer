@@ -31,9 +31,6 @@ data/
 .env
 .env.*
 
-# Source maps from built assets (optional)
-public/assets/*.map
-.server.log
-.server*.log
-public/
+# Built page (the frontend's own public/ folder is source)
+/public/
 secrets

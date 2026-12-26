@@ -133,7 +133,6 @@ RUN mkdir -p \
         /app/config \
         /app/logs \
         /app/public \
-        /app/static \
         /app/tmp \
     && chown -R nocturne:nocturne /app
 
@@ -142,7 +141,7 @@ COPY --from=swift-builder --chown=nocturne:nocturne \
     /workspace/.build/release/NocturneServer \
     /app/nocturne-server
 
-# Copy the SwiftPM resource bundle (taxonomy.json, guide.md). Bundle.module looks for it next
+# Copy the SwiftPM resource bundle (moods.json). Bundle.module looks for it next
 # to the executable, so it must land in /app alongside nocturne-server.
 COPY --from=swift-builder --chown=nocturne:nocturne \
     /workspace/.build/release/NocturneServer_NocturneServer.resources \
@@ -152,9 +151,6 @@ COPY --from=swift-builder --chown=nocturne:nocturne \
 COPY --from=frontend-builder --chown=nocturne:nocturne \
     /public/ \
     /app/public/
-
-# Copy static assets from top-level public directory
-COPY --chown=nocturne:nocturne public/ /app/static/
 
 # Make binary executable
 RUN chmod +x /app/nocturne-server
@@ -184,8 +180,9 @@ EXPOSE 3242
 
 # OCI labels
 LABEL org.opencontainers.image.title="Nocturne"
-LABEL org.opencontainers.image.description="Self-hosted mood tagging server for Jellyfin with admin web UI"
+LABEL org.opencontainers.image.description="A self-hosted mood layer for Jellyfin"
 LABEL org.opencontainers.image.vendor="Nocturne Project"
+LABEL org.opencontainers.image.source="https://github.com/Imgkl/NocturneServer"
 LABEL org.opencontainers.image.port="3242"
 LABEL org.opencontainers.image.version="${NOCTURNE_VERSION}"
 
