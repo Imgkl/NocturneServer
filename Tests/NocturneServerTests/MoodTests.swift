@@ -369,6 +369,55 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
         }
     }
 
+    @Test func anAppGetsTheWholeLibraryOnceAndThenOnlyChanges() async throws {
+        try await withTestFluent { fluent in
+            let (job, reader, routes) = try await make(fluent, films: ["a", "b", "c"])
+            reader.verdicts["a"] = [has("heist-energy"), has("ha-ha-ha", .strong)]
+            reader.verdicts["b"] = [has("heist-energy")]
+            reader.standing["heist-energy"] = ["b", "a"]
+            try await run(job)
+            let cache = OmdbCacheStore(db: fluent.db(), logger: Logger(label: "test"))
+            try await cache.ensureTable()
+            try await cache.set(imdbId: "tt1", ratings: [
+                OmdbRating(Source: "Internet Movie Database", Value: "8.4/10"), OmdbRating(Source: "Rotten Tomatoes", Value: "93%"), OmdbRating(Source: "Metacritic", Value: "84/100"),
+            ])
+            let row = try #require(try await MovieEnrichment.find("a", on: fluent.db()))
+            row.imdbId = "tt1"
+            row.omdbAwards = "Won 2 Oscars. 21 wins & 29 nominations total"
+            try await row.save(on: fluent.db())
+            func library() async throws -> ClientLibrary { try await ClientLibrary(try await routes.snapshot(), version: "test", db: fluent.db()) }
+
+            let first = try await library(), heist = try #require(first.moods.first { $0.slug == "heist-energy" })
+            #expect(heist.films == [.init(id: "b", why: "core heist-energy"), .init(id: "a", why: "core heist-energy")])
+            #expect(first.films["a"]?.imdb == 8.4)
+            #expect(first.films["a"]?.rottenTomatoes == 93)
+            #expect(first.films["a"]?.metacritic == 84)
+            #expect(first.films["a"]?.awards == "Won 2 Oscars")
+            #expect(first.films.count == 3)
+            #expect(try await films(routes, "ha-ha-ha") == first.moods.first { $0.slug == "ha-ha-ha" }?.films.map(\.id))
+
+            let answer = try first.response(knownTag: nil), tag = try #require(answer.headers[.eTag])
+            #expect(answer.status == .ok)
+            #expect(try await library().response(knownTag: tag).status == .notModified)
+            #expect(try await library().response(knownTag: "\"other\", W/\(tag)").status == .notModified)
+
+            // The owner adds a film by hand: the app sees it the next time it asks, without a reason.
+            try await own("c", "ha-ha-ha", fluent)
+            let second = try await library()
+            #expect(second.moods.first { $0.slug == "ha-ha-ha" }?.films.contains(.init(id: "c", why: nil)) == true)
+            #expect(try second.response(knownTag: tag).status == .ok)
+        }
+    }
+
+    @Test func awardsAreSaidShortly() {
+        #expect(ClientLibrary.awards("Won 1 Oscar. 9 wins total") == "Won 1 Oscar")
+        #expect(ClientLibrary.awards("Nominated for 3 Oscars. 7 wins & 63 nominations total") == "Nominated for 3 Oscars")
+        #expect(ClientLibrary.awards("27 wins & 8 nominations total") == "Won 27 awards")
+        #expect(ClientLibrary.awards("2 wins total") == nil)
+        #expect(ClientLibrary.awards("N/A") == nil)
+        #expect(ClientLibrary.number("N/A") == nil)
+    }
+
     // MARK: Reading the answer
 
     @Test func aCodeMustAgreeWithItsTitle() {

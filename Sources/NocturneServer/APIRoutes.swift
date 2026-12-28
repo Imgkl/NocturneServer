@@ -51,14 +51,15 @@ final class APIRoutes: @unchecked Sendable {
     }
   }
 
+  private static let version = ProcessInfo.processInfo.environment["NOCTURNE_VERSION"] ?? "dev"
+
   func addRoutes(to router: Router<BasicRequestContext>) {
     // Health check
     router.get("/health") { _, _ in Response(status: .ok) }
     // Version endpoint
     router.get("/version") { _, _ in
       struct VersionResponse: Codable { let version: String }
-      let v = ProcessInfo.processInfo.environment["NOCTURNE_VERSION"] ?? "dev"
-      return try jsonResponse(VersionResponse(version: v))
+      return try jsonResponse(VersionResponse(version: Self.version))
     }
 
     let api = router.group("api/v1")
@@ -190,6 +191,14 @@ final class APIRoutes: @unchecked Sendable {
     clients.get("moods") { _, _ in
       let moods = try await self.moodRoutes.job.moods()
       return try jsonResponse(ClientMoods(moods: Dictionary(uniqueKeysWithValues: moods.map { ($0.slug, ClientMood(title: $0.title, description: $0.ask)) })))
+    }
+
+    // All of it at once, for an app to keep. Asked again with the last ETag, an unchanged library answers 304 with nothing in it.
+    clients.get("library") { request, _ in
+      let db = self.movieService.fluent.db()
+      try await OmdbCacheStore(db: db, logger: self.logger).ensureTable()
+      let library = try await ClientLibrary(try await self.moodRoutes.snapshot(), version: Self.version, db: db)
+      return try library.response(knownTag: request.headers[.ifNoneMatch])
     }
 
     clients.get("moods/:slug/movies") { _, context in

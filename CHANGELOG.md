@@ -5,6 +5,13 @@ code, publishes the image and writes the GitHub release from the entry here.
 
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
 
+## v2026.12.1 — 2026-12-28
+
+- **One call for apps.** `GET /api/v1/clients/library` returns every mood with
+  its films in order, the reason for each, and the scores and awards. An app
+  keeps it on the device; asked again with the last `ETag`, the server answers
+  `304` with nothing in it unless something changed.
+
 ## v2026.12.0 — 2026-12-26
 
 A rebuild. NocturneServer now does one thing: decide which films belong in
