@@ -5,7 +5,7 @@ code, publishes the image and writes the GitHub release from the entry here.
 
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
 
-## v2026.12.1 — 2026-12-28
+## v2026.12.2 — 2026-12-28
 
 - **One call for apps.** `GET /api/v1/clients/library` returns every mood with
   its films in order, the reason for each, and the scores and awards. An app
