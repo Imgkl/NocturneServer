@@ -5,6 +5,20 @@ code, publishes the image and writes the GitHub release from the entry here.
 
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
 
+## v2026.12.3 — 2026-12-29
+
+- **Awards by name.** Each film in `GET /api/v1/clients/library` now has
+  `awardsByName`: the Oscars, Cannes, Venice, Berlin, TIFF, Golden Globes,
+  BAFTA, National Film Awards, Filmfare Awards and Sundance, each with `won` and
+  `nominated` (nominations that didn't win). `"atLeast": true` means there may
+  be more than counted. A film with none of them has no such field. `awards`
+  stays as it was.
+- They are counted from Wikipedia, Wikidata and OMDb, without AI and at no cost:
+  once for every film after the update, which takes about a quarter of an hour,
+  then for each new film, and now and then again.
+- Fixed: films known to the server since before it kept OMDb's awards had no
+  `awards` at all.
+
 ## v2026.12.2 — 2026-12-28
 
 - **One call for apps.** `GET /api/v1/clients/library` returns every mood with

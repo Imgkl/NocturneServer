@@ -27,6 +27,8 @@ struct ClientLibrary: Codable, Equatable {
         let rottenTomatoes: Int?
         let metacritic: Int?
         let awards: String?
+        /// The big awards, each with how often it was won and nominated. Missing when there are none.
+        let awardsByName: [AwardCount]?
     }
     let version: String
     let moods: [Mood]
@@ -43,12 +45,14 @@ struct ClientLibrary: Codable, Equatable {
         let scores = try await Self.scores(db)
         let known = try await MovieEnrichment.query(on: db).field(\.$id).field(\.$imdbId).field(\.$omdbAwards).all()
         let facts = Dictionary(uniqueKeysWithValues: known.map { ($0.jellyfinId, (imdb: $0.imdbId, awards: $0.omdbAwards)) })
+        let counted = Dictionary(uniqueKeysWithValues: try await FilmAwards.query(on: db).all().map { ($0.id ?? "", $0) })
         films = Dictionary(uniqueKeysWithValues: snapshot.library.keys.map { id in
             let best = snapshot.moods(of: id).filter { !$0.why.isEmpty }.min { ($0.rank ?? .max) < ($1.rank ?? .max) }
             let score = facts[id]?.imdb.flatMap { scores[$0] } ?? [:]
             return (id, Film(
                 line: best?.why, imdb: Self.number(score["Internet Movie Database"]), rottenTomatoes: Self.number(score["Rotten Tomatoes"]).map { Int($0) },
-                metacritic: Self.number(score["Metacritic"]).map { Int($0) }, awards: facts[id]?.awards.flatMap(Self.awards)))
+                metacritic: Self.number(score["Metacritic"]).map { Int($0) }, awards: (counted[id]?.summary ?? facts[id]?.awards).flatMap(Self.awards),
+                awardsByName: counted[id].map(\.counts).flatMap { $0.isEmpty ? nil : $0 }))
         })
     }
 

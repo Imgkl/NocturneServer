@@ -115,10 +115,14 @@ struct NocturneServerApp {
             fluent: fluent, runService: runService, notes: notesJob,
             reader: MoodReader(anthropic: anthropic, settings: settingsStore), budget: budget)
         let letterboxd = Letterboxd(outbound: outbound, settings: settingsStore)
+        let wikipedia = WikipediaClient(outbound: outbound, limiter: RateLimiter(perSecond: 1), userAgent: userAgent)
+        let awardsJob = AwardsJob(
+            fluent: fluent, source: { try await wikipedia.source(title: $0) }, summary: { try await awardsResolver.freshSummary(imdbId: $0) })
         movieService.onRefresh = { [moodJob] in
             Task {
                 await letterboxd.refresh()
                 await moodJob.settle()
+                await awardsJob.refresh()
             }
         }
 
@@ -219,6 +223,7 @@ let migrationsV2: [any AsyncMigration] = [
     AddReadAtToMoods(),
     AddFitsToFilmMoods(),
     AddHoldsToMoods(),
+    CreateFilmAwards(),
 ]
 
 func runMigrations(fluent: Fluent, logger: Logger) async throws {

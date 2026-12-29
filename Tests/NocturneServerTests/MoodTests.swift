@@ -386,6 +386,10 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
             row.imdbId = "tt1"
             row.omdbAwards = "Won 2 Oscars. 21 wins & 29 nominations total"
             try await row.save(on: fluent.db())
+            let counted = FilmAwards(jellyfinId: "a")
+            counted.countsJson = EnrichmentService.json([AwardCount(name: "Oscars", won: 2, nominated: 5), AwardCount(name: "Cannes", won: 1, atLeast: true)])
+            counted.checkedAt = Date()
+            try await counted.create(on: fluent.db())
             func library() async throws -> ClientLibrary { try await ClientLibrary(try await routes.snapshot(), version: "test", db: fluent.db()) }
 
             let first = try await library(), heist = try #require(first.moods.first { $0.slug == "heist-energy" })
@@ -394,6 +398,8 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
             #expect(first.films["a"]?.rottenTomatoes == 93)
             #expect(first.films["a"]?.metacritic == 84)
             #expect(first.films["a"]?.awards == "Won 2 Oscars")
+            #expect(first.films["a"]?.awardsByName == [AwardCount(name: "Oscars", won: 2, nominated: 5), AwardCount(name: "Cannes", won: 1, atLeast: true)])
+            #expect(first.films["b"]?.awardsByName == nil)
             #expect(first.films.count == 3)
             #expect(try await films(routes, "ha-ha-ha") == first.moods.first { $0.slug == "ha-ha-ha" }?.films.map(\.id))
 
