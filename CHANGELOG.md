@@ -5,6 +5,18 @@ code, publishes the image and writes the GitHub release from the entry here.
 
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
 
+## v2026.12.4 — 2026-12-30
+
+- **A symbol for each film.** Each film in `GET /api/v1/clients/library` can now
+  have `symbol`: the name of one Apple SF Symbol that shows a thing from that
+  film, such as `airplane` for Airplane!. It comes from a list of 496
+  that exist in iOS 26, filled where there is a filled version, without logos or
+  symbols Apple keeps for its own products. A film that none of them fits has no
+  such field.
+- The AI chooses them, once for every film after the update and then for each
+  new one. That costs about a third of a cent a film, and a few cents for a
+  single new one. It stops at the monthly limit in Settings.
+
 ## v2026.12.3 — 2026-12-29
 
 - **Awards by name.** Each film in `GET /api/v1/clients/library` now has

@@ -390,6 +390,11 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
             counted.countsJson = EnrichmentService.json([AwardCount(name: "Oscars", won: 2, nominated: 5), AwardCount(name: "Cannes", won: 1, atLeast: true)])
             counted.checkedAt = Date()
             try await counted.create(on: fluent.db())
+            for (id, symbol) in ["a": "sailboat.fill", "b": nil] {
+                let row = FilmSymbol(jellyfinId: id)
+                (row.symbol, row.thing, row.film, row.model, row.symbolVersion) = (symbol, "", id, "test", 1)
+                try await row.create(on: fluent.db())
+            }
             func library() async throws -> ClientLibrary { try await ClientLibrary(try await routes.snapshot(), version: "test", db: fluent.db()) }
 
             let first = try await library(), heist = try #require(first.moods.first { $0.slug == "heist-energy" })
@@ -400,11 +405,16 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
             #expect(first.films["a"]?.awards == "Won 2 Oscars")
             #expect(first.films["a"]?.awardsByName == [AwardCount(name: "Oscars", won: 2, nominated: 5), AwardCount(name: "Cannes", won: 1, atLeast: true)])
             #expect(first.films["b"]?.awardsByName == nil)
+            #expect(first.films["a"]?.symbol == "sailboat.fill")
+            #expect(first.films["b"]?.symbol == nil)
             #expect(first.films.count == 3)
             #expect(try await films(routes, "ha-ha-ha") == first.moods.first { $0.slug == "ha-ha-ha" }?.films.map(\.id))
 
             let answer = try first.response(knownTag: nil), tag = try #require(answer.headers[.eTag])
             #expect(answer.status == .ok)
+            // Left out, not null, when there is none.
+            let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as? [String: Any], sentFilms = sent?["films"] as? [String: [String: Any]]
+            #expect(sentFilms?["b"]?.keys.contains("symbol") == false && sentFilms?["a"]?["symbol"] as? String == "sailboat.fill")
             #expect(try await library().response(knownTag: tag).status == .notModified)
             #expect(try await library().response(knownTag: "\"other\", W/\(tag)").status == .notModified)
 
