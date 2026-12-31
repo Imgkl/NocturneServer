@@ -320,7 +320,7 @@ struct MoodRoutes: Sendable {
         }
     }
 
-    func snapshot() async throws -> MoodSnapshot { try await MoodSnapshot.read(job.fluent.db()) }
+    func snapshot() async throws -> MoodSnapshot { try await MoodSnapshot(job.fluent.db()) }
 
     /// Reads only what belongs to this film: it is asked for with every swipe.
     private func film(_ id: String) async throws -> FilmDetail {
@@ -369,9 +369,7 @@ struct MoodSnapshot: Sendable {
     let rejected: Set<String>
     let read: Set<String>
 
-    static func read(_ db: Database) async throws -> MoodSnapshot { try await db.transaction { try await MoodSnapshot($0) } }
-
-    /// - Parameter db: in a transaction, so that nothing is written between the first and the last thing read.
+    /// - Parameter db: in a transaction for an answer that is kept. Not for each request: nobody can write meanwhile.
     init(_ db: Database) async throws {
         moods = try await Mood.query(on: db).sort(\.$position).all()
         rejected = try await MoodRejection.keys(on: db)

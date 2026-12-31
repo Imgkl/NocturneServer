@@ -195,12 +195,13 @@ import Testing
     /// changes. If somebody waited in the way of the one who holds the lock, this would never end.
     @Test func whoWaitsIsNeverInTheWay() async throws {
         try await withFileFluent { fluent, path in
+            try await OmdbCacheStore(db: fluent.db(), logger: fluent.logger).ensureTable()
             for id in 0..<20 { try await FilmMood(mood: "m", jellyfinId: "f\(id)", strength: .core).create(on: fluent.db()) }
             let changes = try await DatabaseChanges(path: path), end = ContinuousClock.now.advanced(by: .seconds(3))
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for _ in 0..<4 {
                     group.addTask { while .now < end { try await fluent.db().writing { try await FilmMood.query(on: $0).set(\.$why, to: UUID().uuidString).update() } } }
-                    group.addTask { while .now < end { _ = try await MoodSnapshot.read(fluent.db()) } }
+                    group.addTask { while .now < end { _ = try await ClientLibrary.read(fluent.db(), version: "test") } }
                     group.addTask { while .now < end { _ = try await changes.state() } }
                 }
                 try await group.waitForAll()
