@@ -3,6 +3,7 @@ import FluentKit
 import FluentSQLiteDriver
 import HummingbirdFluent
 import Logging
+import NIOPosix
 
 @testable import NocturneServer
 
@@ -11,6 +12,32 @@ import Logging
 /// skipped, which would crash the test process and hide the real failure.
 func withTestFluent<T>(_ body: (Fluent) async throws -> T) async throws -> T {
     try await withFluent(migrations: legacyMigrations + migrationsV2, body)
+}
+
+/// Same as `withTestFluent` but with a real file, for what is about several connections: a database in memory has only one.
+///
+/// It has threads of its own, as many as connections, like the server. Whoever waits for a locked file keeps a thread
+/// busy, so tests that share theirs could leave none for the one that holds the lock.
+func withFileFluent(_ body: (_ fluent: Fluent, _ path: String) async throws -> Void) async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let path = folder.appendingPathComponent("t.sqlite").path, logger = Logger(label: "test")
+    let loops = MultiThreadedEventLoopGroup(numberOfThreads: 3), threads = NIOThreadPool(numberOfThreads: 3)
+    threads.start()
+    let fluent = Fluent(eventLoopGroupProvider: .shared(loops), threadPool: threads, logger: logger)
+    fluent.databases.use(.sqlite(.file(path)), as: .sqlite)
+    let result: Result<Void, any Error>
+    do {
+        try await runMigrations(fluent: fluent, logger: logger)
+        result = .success(try await body(fluent, path))
+    } catch {
+        result = .failure(error)
+    }
+    try await fluent.shutdown()
+    try await threads.shutdownGracefully()
+    try await loops.shutdownGracefully()
+    try result.get()
 }
 
 /// Same as `withTestFluent` but with only the migrations of the first releases applied, so a test can

@@ -2,31 +2,11 @@ import FluentKit
 import FluentSQLiteDriver
 import Foundation
 import Hummingbird
-import HummingbirdFluent
-import Logging
 import Testing
 
 @testable import NocturneServer
 
 @Suite struct ReadyAnswerTests {
-    /// Needs a real file: this is about what one connection knows of the others.
-    private func withFile(_ body: (Fluent, String) async throws -> Void) async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let logger = Logger(label: "test"), fluent = Fluent(logger: logger), path = folder.appendingPathComponent("t.sqlite").path
-        fluent.databases.use(.sqlite(.file(path)), as: .sqlite)
-        do {
-            try await runMigrations(fluent: fluent, logger: logger)
-            try await OmdbCacheStore(db: fluent.db(), logger: logger).ensureTable()
-            try await body(fluent, path)
-        } catch {
-            try? await fluent.shutdown()
-            throw error
-        }
-        try await fluent.shutdown()
-    }
-
     /// Stands in for the database: a state, and an answer that is slow to make.
     private actor Source {
         private var number = 1, isBroken = false, isHeld = false
@@ -150,7 +130,7 @@ import Testing
     // MARK: The database
 
     @Test func whoeverWritesIsNoticed() async throws {
-        try await withFile { fluent, path in
+        try await withFileFluent { fluent, path in
             let changes = try await DatabaseChanges(path: path), other = try await SQLiteConnection.open(storage: .file(path: path)).get()
             var last = try await changes.state()
             #expect(try await changes.state() == last)
@@ -177,7 +157,8 @@ import Testing
 
     /// Two tables always change together. An answer that has one of the new and one of the old was read in between.
     @Test func anAnswerIsNeverHalfOfOneStateAndHalfOfAnother() async throws {
-        try await withFile { fluent, path in
+        try await withFileFluent { fluent, path in
+            try await OmdbCacheStore(db: fluent.db(), logger: fluent.logger).ensureTable()
             let films = (0..<30).map { "f\($0)" }
             for id in films {
                 try await Movie(jellyfinId: id).create(on: fluent.db())
@@ -206,6 +187,24 @@ import Testing
             }
             try await writing.value
             #expect(rounds.contains("40") && rounds.count > 2)
+            try await changes.close()
+        }
+    }
+
+    /// Everybody at once, for a while: those who write, those who read several things in one go, and the one who looks for
+    /// changes. If somebody waited in the way of the one who holds the lock, this would never end.
+    @Test func whoWaitsIsNeverInTheWay() async throws {
+        try await withFileFluent { fluent, path in
+            for id in 0..<20 { try await FilmMood(mood: "m", jellyfinId: "f\(id)", strength: .core).create(on: fluent.db()) }
+            let changes = try await DatabaseChanges(path: path), end = ContinuousClock.now.advanced(by: .seconds(3))
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<4 {
+                    group.addTask { while .now < end { try await fluent.db().writing { try await FilmMood.query(on: $0).set(\.$why, to: UUID().uuidString).update() } } }
+                    group.addTask { while .now < end { _ = try await MoodSnapshot.read(fluent.db()) } }
+                    group.addTask { while .now < end { _ = try await changes.state() } }
+                }
+                try await group.waitForAll()
+            }
             try await changes.close()
         }
     }

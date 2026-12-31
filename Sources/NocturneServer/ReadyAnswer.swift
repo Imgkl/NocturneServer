@@ -2,6 +2,7 @@ import FluentSQLiteDriver
 import Foundation
 import HummingbirdFluent
 import Logging
+import NIOPosix
 
 /// The answers an app keeps a copy of and asks for at every start.
 struct ReadyAnswers: Sendable {
@@ -95,16 +96,34 @@ actor ReadyAnswer {
 /// Tells that something in the database changed, no matter who wrote it.
 ///
 /// SQLite counts for each connection what the others wrote. So this is one of its own, and it never writes.
+///
+/// It also has a thread of its own. Whoever waits for a locked database keeps a thread busy, and Fluent has only as many
+/// threads as connections. With this one waiting there too, none might be left for the one that holds the lock.
 final class DatabaseChanges: Sendable {
     struct Unknown: Error {}
+    private let thread: NIOThreadPool
     private let connection: SQLiteConnection
 
-    init(path: String) async throws { connection = try await SQLiteConnection.open(storage: .file(path: path)).get() }
+    init(path: String) async throws {
+        thread = NIOThreadPool(numberOfThreads: 1)
+        thread.start()
+        do {
+            connection = try await SQLiteConnection.open(storage: .file(path: path), threadPool: thread, on: MultiThreadedEventLoopGroup.singleton.any()).get()
+        } catch {
+            try? await thread.shutdownGracefully()
+            throw error
+        }
+        // Waits asleep, not by asking again and again.
+        _ = try await connection.query("PRAGMA busy_timeout = 60000").get()
+    }
 
     func state() async throws -> Int {
         guard let number = try await connection.query("PRAGMA data_version").get().first?.column("data_version")?.integer else { throw Unknown() }
         return number
     }
 
-    func close() async throws { try await connection.close() }
+    func close() async throws {
+        try await connection.close()
+        try await thread.shutdownGracefully()
+    }
 }

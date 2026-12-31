@@ -1,23 +1,13 @@
 import FluentKit
-import FluentSQLiteDriver
 import Foundation
-import HummingbirdFluent
-import Logging
 import Testing
 
 @testable import NocturneServer
 
 @Suite struct DatabaseWritingTests {
-    /// The way a run saves a mood while the cost of other requests is written down. Needs a real
-    /// file: a database in memory has one connection, and nothing to wait for.
+    /// The way a run saves a mood while the cost of other requests is written down.
     @Test func savingWaitsItsTurnInsteadOfFailing() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let logger = Logger(label: "test"), fluent = Fluent(logger: logger)
-        fluent.databases.use(.sqlite(.file(folder.appendingPathComponent("t.sqlite").path)), as: .sqlite)
-        do {
-            try await runMigrations(fluent: fluent, logger: logger)
+        try await withFileFluent { fluent, _ in
             for film in 0..<20 { try await FilmMood(mood: "m", jellyfinId: "f\(film)", strength: .core).create(on: fluent.db()) }
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for _ in 0..<12 {
@@ -52,10 +42,6 @@ import Testing
                 }
             }
             #expect(try await FilmMood.query(on: fluent.db()).count() == 20)
-        } catch {
-            try? await fluent.shutdown()
-            throw error
         }
-        try await fluent.shutdown()
     }
 }
