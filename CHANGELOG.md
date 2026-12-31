@@ -6,6 +6,15 @@ code, publishes the image and writes the GitHub release from the entry here.
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
 The looker is `:<version>-looker`, or `:latest-looker`.
 
+## v2026.12.7 — 2026-12-31
+
+- **The large answers are ready before an app asks.** `GET /api/v1/clients/library`
+  and `GET /api/v1/clients/pictures` are kept in memory, `200` and `304` alike, and
+  made again in the background within seconds of a change, whoever made it. What is
+  in them, their `ETag` and their `304` stay as they were.
+- Both are sent as gzip to an app that says it can read it, which most do by
+  themselves. That is about a third of the size.
+
 ## v2026.12.6 — 2026-12-31
 
 - **What an app needs to know about a picture or a film, worked out once by the

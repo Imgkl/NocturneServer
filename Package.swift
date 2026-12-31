@@ -34,6 +34,7 @@ let package = Package(
         .executableTarget(
             name: "NocturneServer",
             dependencies: [
+                "CZlib",
                 .product(name: "Hummingbird", package: "hummingbird"),
                 
                 // Database
@@ -52,6 +53,8 @@ let package = Package(
             path: "Sources/NocturneServer",
             resources: [.copy("Resources")]
         ),
+        // Packs the large answers. Part of macOS and of every Linux image used here.
+        .systemLibrary(name: "CZlib", path: "Sources/CZlib", providers: [.apt(["zlib1g-dev"])]),
         .testTarget(
             name: "NocturneServerTests",
             dependencies: ["NocturneServer"],

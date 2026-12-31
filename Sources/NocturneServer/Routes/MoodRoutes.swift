@@ -320,7 +320,7 @@ struct MoodRoutes: Sendable {
         }
     }
 
-    func snapshot() async throws -> MoodSnapshot { try await MoodSnapshot(job) }
+    func snapshot() async throws -> MoodSnapshot { try await MoodSnapshot.read(job.fluent.db()) }
 
     /// Reads only what belongs to this film: it is asked for with every swipe.
     private func film(_ id: String) async throws -> FilmDetail {
@@ -361,40 +361,43 @@ struct MoodRoutes: Sendable {
 }
 
 /// Everything about films and moods read once, so one answer never mixes two moments.
-struct MoodSnapshot {
+struct MoodSnapshot: Sendable {
     let moods: [Mood]
     let library: [String: (title: String, year: Int?, played: Bool)]
-    let byMood: [String: [FilmMood]]
-    let byFilm: [String: [FilmMood]]
+    let byMood: [String: [ReadFilmMood]]
+    let byFilm: [String: [ReadFilmMood]]
     let rejected: Set<String>
     let read: Set<String>
 
-    init(_ job: MoodJob) async throws {
-        let db = job.fluent.db()
-        moods = try await job.moods()
-        rejected = try await job.rejections()
-        let names = try await job.names()
-        library = Dictionary(uniqueKeysWithValues: try await Movie.query(on: db).all().map { movie in
-            (movie.jellyfinId, (names[movie.jellyfinId]?.title ?? "Untitled", names[movie.jellyfinId]?.year, movie.played))
+    static func read(_ db: Database) async throws -> MoodSnapshot { try await db.transaction { try await MoodSnapshot($0) } }
+
+    /// - Parameter db: in a transaction, so that nothing is written between the first and the last thing read.
+    init(_ db: Database) async throws {
+        moods = try await Mood.query(on: db).sort(\.$position).all()
+        rejected = try await MoodRejection.keys(on: db)
+        let names = try await MovieEnrichment.names(on: db)
+        library = Dictionary(uniqueKeysWithValues: try await db.rows("SELECT jellyfin_id, played FROM movies") { movie in
+            let id: String = try movie.value("jellyfin_id")
+            return (id, (names[id]?.title ?? "Untitled", names[id]?.year, try movie.value("played")))
         })
         let known = Set(moods.map(\.slug)), present = library
-        let rows = try await FilmMood.query(on: db).all().filter { present[$0.jellyfinId] != nil && known.contains($0.mood) }
+        let rows = try await ReadFilmMood.all(on: db).filter { present[$0.jellyfinId] != nil && known.contains($0.mood) }
         byMood = Dictionary(grouping: rows, by: \.mood).mapValues(MoodJob.sorted)
         byFilm = Dictionary(grouping: rows, by: \.jellyfinId).mapValues(Self.ownOrder)
-        read = Set(try await FilmNote.query(on: db).filter(\.$readAt != nil).all().compactMap(\.id))
+        read = Set(try await db.rows("SELECT jellyfin_id FROM film_notes WHERE read_at IS NOT NULL") { try $0.value("jellyfin_id") })
     }
 
     /// A film's own order: what it is most first.
-    static func ownOrder(_ rows: [FilmMood]) -> [FilmMood] {
+    static func ownOrder<Row: Weighed>(_ rows: [Row]) -> [Row] {
         rows.sorted { ($0.strength == .core ? 0 : 1, $0.side, $0.mood) < ($1.strength == .core ? 0 : 1, $1.side, $1.mood) }
     }
 
     /// The films that have a mood, strongest first.
-    func films(having slug: String) -> [FilmMood] {
+    func films(having slug: String) -> [ReadFilmMood] {
         (byMood[slug] ?? []).filter { $0.counts && !rejected.contains(FilmMood.key(slug, $0.jellyfinId)) }
     }
     /// The moods a film has, strongest first.
-    func moods(of id: String) -> [FilmMood] {
+    func moods(of id: String) -> [ReadFilmMood] {
         (byFilm[id] ?? []).filter { $0.counts && !rejected.contains(FilmMood.key($0.mood, id)) }
     }
 
@@ -417,17 +420,18 @@ struct MoodSnapshot {
 
     func mood(_ slug: String, unseen: Bool = false, limit: Int? = nil) throws -> MoodRoutes.MoodDetail {
         guard let mood = moods.first(where: { $0.slug == slug }) else { throw MoodError.unknownMood(slug) }
-        func film(_ row: FilmMood) -> MoodRoutes.MoodFilm {
+        func film(_ row: ReadFilmMood) -> MoodRoutes.MoodFilm {
             let film = library[row.jellyfinId]
             return .init(
                 id: row.jellyfinId, title: film?.title ?? "", year: film?.year, played: film?.played ?? false,
                 strength: row.strength, rank: row.rank.map { $0 + 1 }, why: row.why, owner: row.owner)
         }
-        let rows = byMood[slug] ?? [], off = rows.filter { rejected.contains(FilmMood.key(slug, $0.jellyfinId)) }
+        func isOff(_ row: ReadFilmMood) -> Bool { rejected.contains(FilmMood.key(slug, row.jellyfinId)) }
+        let rows = byMood[slug] ?? []
         let kept = films(having: slug).map(film).filter { !unseen || !$0.played }
         return .init(
             mood: summary(mood), films: Array(kept.prefix(max(0, limit ?? kept.count))),
-            traces: rows.filter { row in !row.counts && !off.contains { $0 === row } }.map(film).sorted { ($0.rank ?? Int.max, $0.title) < ($1.rank ?? Int.max, $1.title) }, removed: off.map(film))
+            traces: rows.filter { !$0.counts && !isOff($0) }.map(film).sorted { ($0.rank ?? Int.max, $0.title) < ($1.rank ?? Int.max, $1.title) }, removed: rows.filter(isOff).map(film))
     }
 
     func films() -> [MoodRoutes.FilmSummary] {

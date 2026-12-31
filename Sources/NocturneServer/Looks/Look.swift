@@ -85,14 +85,20 @@ struct ClientPictures: Encodable {
 
     private(set) var items: [String: Item] = [:]
 
+    static func read(_ db: Database) async throws -> ClientPictures { try await db.transaction { try await ClientPictures($0) } }
+
     /// Only what was made from what Jellyfin has now.
+    /// - Parameter db: in a transaction, so that nothing is written between the first and the last thing read.
     init(_ db: Database) async throws {
-        let looks = Dictionary(uniqueKeysWithValues: try await Look.query(on: db).filter(\.$foundJson != nil).all().map { ($0.id ?? "", $0) })
+        let rows = try await db.rows("SELECT id, origin, found_json FROM looks WHERE found_json IS NOT NULL") {
+            (try $0.value("id", as: String.self), (origin: try $0.value("origin", as: String.self), json: try $0.value("found_json", as: String.self)))
+        }
+        let looks = Dictionary(uniqueKeysWithValues: rows)
         let decoder = JSONDecoder()
         for (id, seen) in try await LibraryItem.all(on: db) {
             func found<T: Decodable>(_ part: Look.Part) throws -> T? {
-                guard let look = looks[Look.key(id, part)], look.origin == seen.origin(of: part), let json = look.foundJson else { return nil }
-                return try decoder.decode(T.self, from: Data(json.utf8))
+                guard let look = looks[Look.key(id, part)], look.origin == seen.origin(of: part) else { return nil }
+                return try decoder.decode(T.self, from: Data(look.json.utf8))
             }
             var item = Item(poster: try found(.poster), backdrop: try found(.backdrop), logo: try found(.logo), wall: try found(.wall), film: try found(.film))
             if item.film?.area == nil && item.film?.line == nil { item.film = nil }
@@ -114,18 +120,4 @@ struct ClientPictures: Encodable {
     }
 
     static func tag(_ data: Data) -> String { SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined() }
-}
-
-/// An answer an app keeps: all of it, or just "nothing changed" to one that already has it.
-func keptAnswer(_ value: some Encodable, knownTag: String?) throws -> Response {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    let data = try encoder.encode(value)
-    let tag = "\"\(SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined())\""
-    var headers: HTTPFields = [.eTag: tag, .cacheControl: "no-cache"]
-    if let knownTag, knownTag.split(separator: ",").contains(where: { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "W/", with: "") == tag }) {
-        return Response(status: .notModified, headers: headers)
-    }
-    headers[.contentType] = "application/json; charset=utf-8"
-    return Response(status: .ok, headers: headers, body: responseBody(from: data))
 }

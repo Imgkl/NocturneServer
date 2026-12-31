@@ -437,17 +437,7 @@ actor MoodJob {
         }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }
     }
 
-    func names(only id: String? = nil) async throws -> [String: (title: String, year: Int?)] {
-        struct Name: Decodable { let title: String; let year: Int? }
-        var out: [String: (title: String, year: Int?)] = [:]
-        // Only the name: the stories in the same rows are long.
-        let rows = MovieEnrichment.query(on: fluent.db()).field(\.$id).field(\.$identityJson)
-        if let id { rows.filter(\.$id == id) }
-        for row in try await rows.all() {
-            if let json = row.identityJson, let name = try? JSONDecoder().decode(Name.self, from: Data(json.utf8)) { out[row.jellyfinId] = (name.title, name.year) }
-        }
-        return out
-    }
+    func names(only id: String? = nil) async throws -> [String: (title: String, year: Int?)] { try await MovieEnrichment.names(only: id, on: fluent.db()) }
 
     func moods(_ slugs: [String]? = nil) async throws -> [Mood] {
         let all = try await Mood.query(on: fluent.db()).sort(\.$position).all()
@@ -461,17 +451,15 @@ actor MoodJob {
     /// Best first, then core before strong, then the owner's own and the traces.
     func rows(_ slug: String) async throws -> [FilmMood] { Self.sorted(try await FilmMood.query(on: fluent.db()).filter(\.$mood == slug).all()) }
 
-    static func sorted(_ rows: [FilmMood]) -> [FilmMood] {
-        func order(_ row: FilmMood) -> (Int, Int, Int, String) {
+    static func sorted<Row: Weighed>(_ rows: [Row]) -> [Row] {
+        func order(_ row: Row) -> (Int, Int, Int, String) {
             let tier: Int = switch row.strength { case .core: 0; case .strong: 1; case nil: 2; case .trace: row.owner ? 2 : 3 }
             return (row.rank ?? Int.max, tier, row.side, row.jellyfinId)
         }
         return rows.sorted { order($0) < order($1) }
     }
 
-    func rejections() async throws -> Set<String> {
-        Set(try await MoodRejection.query(on: fluent.db()).all().map { FilmMood.key($0.slug, $0.jellyfinId) })
-    }
+    func rejections() async throws -> Set<String> { try await MoodRejection.keys(on: fluent.db()) }
 
     /// How many of the moods the owner gave a film the AI found by itself. It is never shown them.
     func agreement() async throws -> (own: Int, agreed: Int) {
@@ -483,4 +471,27 @@ actor MoodJob {
 
 extension MoodQuestion {
     init(_ mood: Mood) { self.init(slug: mood.slug, ask: mood.ask, test: mood.test) }
+}
+
+extension MovieEnrichment {
+    static func names(only id: String? = nil, on db: Database) async throws -> [String: (title: String, year: Int?)] {
+        struct Name: Decodable { let title: String; let year: Int? }
+        var out: [String: (title: String, year: Int?)] = [:]
+        // Only the name: the stories in the same rows are long.
+        let rows: [(id: String, json: String?)]
+        if let id {
+            rows = try await query(on: db).field(\.$id).field(\.$identityJson).filter(\.$id == id).all().map { ($0.jellyfinId, $0.identityJson) }
+        } else {
+            rows = try await db.rows("SELECT jellyfin_id, identity_json FROM movie_enrichment") { (try $0.value("jellyfin_id"), $0.optional("identity_json")) }
+        }
+        let decoder = JSONDecoder()
+        for row in rows {
+            if let json = row.json, let name = try? decoder.decode(Name.self, from: Data(json.utf8)) { out[row.id] = (name.title, name.year) }
+        }
+        return out
+    }
+}
+
+extension MoodRejection {
+    static func keys(on db: Database) async throws -> Set<String> { Set(try await query(on: db).all().map { FilmMood.key($0.slug, $0.jellyfinId) }) }
 }

@@ -21,7 +21,8 @@ final class FilmAwards: Model, @unchecked Sendable {
 
     init(jellyfinId: String) { id = jellyfinId }
 
-    var counts: [AwardCount] { (try? JSONDecoder().decode([AwardCount].self, from: Data(countsJson.utf8))) ?? [] }
+    var counts: [AwardCount] { Self.counts(countsJson) }
+    static func counts(_ json: String) -> [AwardCount] { (try? JSONDecoder().decode([AwardCount].self, from: Data(json.utf8))) ?? [] }
 }
 
 struct CreateFilmAwards: AsyncMigration {

@@ -43,9 +43,27 @@ enum Strength: String, Codable, Sendable, CaseIterable {
     var counts: Bool { self != .trace }
 }
 
+/// One film weighed for one mood, as a model that can be saved or only to be read.
+protocol Weighed {
+    var mood: String { get }
+    var jellyfinId: String { get }
+    var strength: Strength? { get }
+    var rank: Int? { get }
+    var fits: Bool? { get }
+    var side: Int { get }
+    var why: String { get }
+    var owner: Bool { get }
+}
+
+extension Weighed {
+    /// The AI's own answer, whatever the owner said.
+    var found: Bool { (strength?.counts ?? false) && fits != false }
+    var counts: Bool { owner || found }
+}
+
 /// One film weighed for one mood. The owner's word is kept apart from the AI's: `owner` holds a film
 /// in whatever the AI thinks, and a `MoodRejection` keeps it out.
-final class FilmMood: Model, @unchecked Sendable {
+final class FilmMood: Model, Weighed, @unchecked Sendable {
     static let schema = "film_moods"
 
     @ID(key: .id) var id: UUID?
@@ -66,9 +84,6 @@ final class FilmMood: Model, @unchecked Sendable {
         get { strengthRaw.flatMap(Strength.init(rawValue:)) }
         set { strengthRaw = newValue?.rawValue }
     }
-    /// The AI's own answer, whatever the owner said.
-    var found: Bool { (strength?.counts ?? false) && fits != false }
-    var counts: Bool { owner || found }
 
     init() {}
 
@@ -83,6 +98,26 @@ final class FilmMood: Model, @unchecked Sendable {
     }
 
     static func key(_ mood: String, _ id: String) -> String { mood + "|" + id }
+}
+
+/// A `FilmMood` only to be read. All answers about moods read all of them, and there are thousands.
+struct ReadFilmMood: Weighed, Sendable {
+    let mood: String
+    let jellyfinId: String
+    let strength: Strength?
+    let rank: Int?
+    let fits: Bool?
+    let side: Int
+    let why: String
+    let owner: Bool
+
+    static func all(on db: Database) async throws -> [ReadFilmMood] {
+        try await db.rows("SELECT mood, jellyfin_id, strength, rank, fits, side, why, owner FROM film_moods") { row in
+            ReadFilmMood(
+                mood: try row.value("mood"), jellyfinId: try row.value("jellyfin_id"), strength: row.optional("strength").flatMap(Strength.init(rawValue:)),
+                rank: row.optional("rank"), fits: row.optional("fits"), side: try row.value("side"), why: try row.value("why"), owner: try row.value("owner"))
+        }
+    }
 }
 
 /// The moods a new install starts with. After that the table is the source of truth.

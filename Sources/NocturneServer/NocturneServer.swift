@@ -135,6 +135,8 @@ struct NocturneServerApp {
         }
 
         let looking = Task { [looksJob] in await looksJob?.run() }
+        let readyAnswers = try await ReadyAnswers(fluent: fluent, path: appConfig.databasePath, version: version)
+        let keepingReady = Task { await readyAnswers.run() }
 
         // Start realtime listener if configured
         var realtime: JellyfinRealtimeService? = nil
@@ -166,6 +168,7 @@ struct NocturneServerApp {
             modelSettingsRoutes: modelSettingsRoutes,
             notesRoutes: NotesRoutes(job: notesJob),
             moodRoutes: MoodRoutes(job: moodJob, settings: settingsStore, letterboxd: letterboxd),
+            readyAnswers: readyAnswers,
             eventLoopGroup: eventLoopGroup
         )
 
@@ -178,6 +181,8 @@ struct NocturneServerApp {
             logger.error("Server runService error: \(error)")
         }
         looking.cancel()
+        keepingReady.cancel()
+        await keepingReady.value
         // Stop realtime first
         if let rt = realtime { await rt.stop() }
         // Shutdown in order: HTTP client, then event loop group (async)
@@ -266,6 +271,7 @@ func createApplication(
     modelSettingsRoutes: ModelSettingsRoutes,
     notesRoutes: NotesRoutes,
     moodRoutes: MoodRoutes,
+    readyAnswers: ReadyAnswers,
     eventLoopGroup: EventLoopGroup
 ) async throws -> Application<RouterResponder<BasicRequestContext>> {
 
@@ -284,7 +290,8 @@ func createApplication(
         enrichmentRoutes: enrichmentRoutes,
         modelSettingsRoutes: modelSettingsRoutes,
         notesRoutes: notesRoutes,
-        moodRoutes: moodRoutes
+        moodRoutes: moodRoutes,
+        readyAnswers: readyAnswers
     )
     apiRoutes.addRoutes(to: router)
 

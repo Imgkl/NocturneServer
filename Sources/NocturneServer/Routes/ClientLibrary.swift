@@ -1,7 +1,6 @@
 import FluentKit
-import FluentSQL
+import FluentSQLiteDriver
 import Foundation
-import Hummingbird
 
 /// All an app needs to know about the moods, in one small answer it can keep on the device.
 /// Pictures, stories and playing stay with Jellyfin.
@@ -67,53 +66,67 @@ struct ClientLibrary: Codable, Equatable {
     /// By Jellyfin id.
     let films: [String: Film]
 
-    init(_ snapshot: MoodSnapshot, version: String, db: Database) async throws {
+    static func read(_ db: Database, version: String) async throws -> ClientLibrary {
+        // In one go, so that nothing is written between the first and the last thing read. Only reading, since nobody can write meanwhile.
+        let (snapshot, facts) = try await db.transaction { (try await MoodSnapshot($0), try await Facts($0)) }
+        return ClientLibrary(snapshot, facts, version: version)
+    }
+
+    private init(_ snapshot: MoodSnapshot, _ facts: Facts, version: String) {
         self.version = version
         moods = snapshot.moods.map { mood in
             Mood(
                 slug: mood.slug, title: mood.title, description: mood.ask,
                 films: snapshot.films(having: mood.slug).map { Held(id: $0.jellyfinId, why: $0.why.isEmpty ? nil : $0.why) })
         }
-        let scores = try await Self.scores(db)
-        let known = try await MovieEnrichment.query(on: db).field(\.$id).field(\.$imdbId).field(\.$omdbAwards).all()
-        let facts = Dictionary(uniqueKeysWithValues: known.map { ($0.jellyfinId, (imdb: $0.imdbId, awards: $0.omdbAwards)) })
-        let counted = Dictionary(uniqueKeysWithValues: try await FilmAwards.query(on: db).all().map { ($0.id ?? "", $0) })
-        let symbols = Dictionary(uniqueKeysWithValues: try await FilmSymbol.query(on: db).all().map { ($0.id ?? "", $0.symbol) })
-        let cutouts = try await FilmCutout.current(on: db).mapValues(Cutout.init)
+        let decoder = JSONDecoder()
         films = Dictionary(uniqueKeysWithValues: snapshot.library.keys.map { id in
             let best = snapshot.moods(of: id).filter { !$0.why.isEmpty }.min { ($0.rank ?? .max) < ($1.rank ?? .max) }
-            let score = facts[id]?.imdb.flatMap { scores[$0] } ?? [:]
+            let known = facts.known[id], counted = facts.counted[id]
+            let ratings = known?.imdb.flatMap { facts.ratings[$0] }.flatMap { try? decoder.decode([OmdbRating].self, from: Data($0.utf8)) } ?? []
+            func score(_ source: String) -> Double? { Self.number(ratings.first { $0.Source == source }?.Value) }
+            let counts = counted.map { FilmAwards.counts($0.counts) } ?? []
             return (id, Film(
-                line: best?.why, imdb: Self.number(score["Internet Movie Database"]), rottenTomatoes: Self.number(score["Rotten Tomatoes"]).map { Int($0) },
-                metacritic: Self.number(score["Metacritic"]).map { Int($0) }, awards: (counted[id]?.summary ?? facts[id]?.awards).flatMap(Self.awards),
-                awardsByName: counted[id].map(\.counts).flatMap { $0.isEmpty ? nil : $0 },
-                symbol: symbols[id] ?? nil, cutout: cutouts[id]))
+                line: best?.why, imdb: score("Internet Movie Database"), rottenTomatoes: score("Rotten Tomatoes").map { Int($0) },
+                metacritic: score("Metacritic").map { Int($0) }, awards: (counted?.summary ?? known?.awards).flatMap(Self.awards),
+                awardsByName: counts.isEmpty ? nil : counts, symbol: facts.symbols[id], cutout: facts.cutouts[id]))
         })
     }
 
-    private static func scores(_ db: Database) async throws -> [String: [String: String]] {
-        guard let sql = db as? SQLDatabase else { return [:] }
-        var out: [String: [String: String]] = [:]
-        for row in try await sql.raw("SELECT imdb_id, ratings_json FROM omdb_cache").all() {
-            let json = try row.decode(column: "ratings_json", as: String.self)
-            guard let ratings = try? JSONDecoder().decode([OmdbRating].self, from: Data(json.utf8)) else { continue }
-            out[try row.decode(column: "imdb_id", as: String.self)] = Dictionary(ratings.map { ($0.Source, $0.Value) }, uniquingKeysWith: { first, _ in first })
+    /// What is known of the films besides their moods, as the database has it.
+    private struct Facts: Sendable {
+        /// By IMDb id. All else is by Jellyfin id.
+        let ratings: [String: String]
+        let known: [String: (imdb: String?, awards: String?)]
+        let counted: [String: (summary: String?, counts: String)]
+        let symbols: [String: String]
+        let cutouts: [String: Cutout]
+
+        init(_ db: Database) async throws {
+            func byId<T>(_ sql: String, _ read: (SQLiteRow) throws -> T) async throws -> [String: T] {
+                Dictionary(uniqueKeysWithValues: try await db.rows(sql) { (try $0.value("id"), try read($0)) })
+            }
+            ratings = try await byId("SELECT imdb_id AS id, ratings_json FROM omdb_cache") { try $0.value("ratings_json") }
+            known = try await byId("SELECT jellyfin_id AS id, imdb_id, omdb_awards FROM movie_enrichment") { ($0.optional("imdb_id"), $0.optional("omdb_awards")) }
+            counted = try await byId("SELECT jellyfin_id AS id, summary, counts_json FROM film_awards") { ($0.optional("summary"), try $0.value("counts_json")) }
+            symbols = try await byId("SELECT jellyfin_id AS id, symbol FROM film_symbols WHERE symbol IS NOT NULL") { try $0.value("symbol") }
+            cutouts = try await FilmCutout.current(on: db).mapValues(Cutout.init)
         }
-        return out
     }
 
     /// "8.4/10", "93%" and "84/100" as the number they start with.
     static func number(_ value: String?) -> Double? { value.flatMap { Double($0.prefix { $0.isNumber || $0 == "." }) } }
 
+    // Made once: that takes longer than using them.
+    private nonisolated(unsafe) static let big = #/^(Won|Nominated for) (\d+) (Oscar|BAFTA|Golden Globe|Primetime Emmy)/#
+    private nonisolated(unsafe) static let wins = #/(\d+) wins?/#
+
     /// The big prizes by name, otherwise a count worth mentioning.
     static func awards(_ text: String) -> String? {
-        if let big = text.firstMatch(of: #/^(Won|Nominated for) (\d+) (Oscar|BAFTA|Golden Globe|Primetime Emmy)/#) {
+        if let big = text.firstMatch(of: big) {
             return "\(big.1) \(big.2) \(big.3)\(big.2 == "1" ? "" : "s")"
         }
-        guard let wins = text.firstMatch(of: #/(\d+) wins?/#).flatMap({ Int($0.1) }), wins >= 5 else { return nil }
+        guard let wins = text.firstMatch(of: wins).flatMap({ Int($0.1) }), wins >= 5 else { return nil }
         return "Won \(wins) awards"
     }
-
-    /// The whole answer, or just "nothing changed" to an app that already has it.
-    func response(knownTag: String?) throws -> Response { try keptAnswer(self, knownTag: knownTag) }
 }

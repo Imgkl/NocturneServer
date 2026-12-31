@@ -66,7 +66,8 @@ final class LibraryItem: Model, @unchecked Sendable {
 
     static func all(on db: Database) async throws -> [String: Seen] {
         let decoder = JSONDecoder()
-        return Dictionary(uniqueKeysWithValues: try await query(on: db).all().map { ($0.id ?? "", try decoder.decode(Seen.self, from: Data($0.seenJson.utf8))) })
+        let rows = try await db.rows("SELECT jellyfin_id, seen_json FROM library_items") { (id: try $0.value("jellyfin_id", as: String.self), json: try $0.value("seen_json", as: String.self)) }
+        return Dictionary(uniqueKeysWithValues: try rows.map { ($0.id, try decoder.decode(Seen.self, from: Data($0.json.utf8))) })
     }
 
     /// Takes over what Jellyfin has now. Like the film list, it keeps everything when too much is gone at once.

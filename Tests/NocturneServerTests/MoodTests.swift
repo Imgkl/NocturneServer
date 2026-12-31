@@ -395,7 +395,7 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
                 (row.symbol, row.thing, row.film, row.model, row.symbolVersion) = (symbol, "", id, "test", 1)
                 try await row.create(on: fluent.db())
             }
-            func library() async throws -> ClientLibrary { try await ClientLibrary(try await routes.snapshot(), version: "test", db: fluent.db()) }
+            func library() async throws -> ClientLibrary { try await ClientLibrary.read(fluent.db(), version: "test") }
 
             let first = try await library(), heist = try #require(first.moods.first { $0.slug == "heist-energy" })
             #expect(heist.films == [.init(id: "b", why: "core heist-energy"), .init(id: "a", why: "core heist-energy")])
@@ -410,19 +410,19 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
             #expect(first.films.count == 3)
             #expect(try await films(routes, "ha-ha-ha") == first.moods.first { $0.slug == "ha-ha-ha" }?.films.map(\.id))
 
-            let answer = try first.response(knownTag: nil), tag = try #require(answer.headers[.eTag])
+            let answer = try FinishedAnswer(first).response(knownTag: nil), tag = try #require(answer.headers[.eTag])
             #expect(answer.status == .ok)
             // Left out, not null, when there is none.
             let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as? [String: Any], sentFilms = sent?["films"] as? [String: [String: Any]]
             #expect(sentFilms?["b"]?.keys.contains("symbol") == false && sentFilms?["a"]?["symbol"] as? String == "sailboat.fill")
-            #expect(try await library().response(knownTag: tag).status == .notModified)
-            #expect(try await library().response(knownTag: "\"other\", W/\(tag)").status == .notModified)
+            #expect(try FinishedAnswer(await library()).response(knownTag: tag).status == .notModified)
+            #expect(try FinishedAnswer(await library()).response(knownTag: "\"other\", W/\(tag)").status == .notModified)
 
             // The owner adds a film by hand: the app sees it the next time it asks, without a reason.
             try await own("c", "ha-ha-ha", fluent)
             let second = try await library()
             #expect(second.moods.first { $0.slug == "ha-ha-ha" }?.films.contains(.init(id: "c", why: nil)) == true)
-            #expect(try second.response(knownTag: tag).status == .ok)
+            #expect(try FinishedAnswer(second).response(knownTag: tag).status == .ok)
         }
     }
 
@@ -431,7 +431,7 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
             let (_, _, routes) = try await make(fluent, films: ["somebody", "nobody", "new picture", "no picture", "not looked at", "alone"])
             try await OmdbCacheStore(db: fluent.db(), logger: Logger(label: "test")).ensureTable()
             func etag() async throws -> String? {
-                try await ClientLibrary(try await routes.snapshot(), version: "test", db: fluent.db()).response(knownTag: nil).headers[.eTag]
+                try FinishedAnswer(await ClientLibrary.read(fluent.db(), version: "test")).response(knownTag: nil).headers[.eTag]
             }
             for movie in try await Movie.query(on: fluent.db()).all() where movie.jellyfinId != "no picture" {
                 (movie.backdropTag, movie.inSeries) = ("p1", movie.jellyfinId != "alone")
@@ -443,7 +443,7 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
                 (row.picture, row.tag, row.middle, row.face, row.stencil, row.maker) = (picture, tag, 0.487_449, 0.1, tag == nil ? "" : "AAAA", "test")
                 try await row.create(on: fluent.db())
             }
-            let library = try await ClientLibrary(try await routes.snapshot(), version: "test", db: fluent.db())
+            let library = try await ClientLibrary.read(fluent.db(), version: "test")
             let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(library)) as? [String: Any], films = try #require(sent?["films"] as? [String: [String: Any]])
             #expect(films.count == 6)
             let somebody = try #require(films["somebody"]?["cutout"] as? [String: Any])

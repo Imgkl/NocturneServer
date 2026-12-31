@@ -22,6 +22,7 @@ final class APIRoutes: @unchecked Sendable {
   let modelSettingsRoutes: ModelSettingsRoutes
   let notesRoutes: NotesRoutes
   let moodRoutes: MoodRoutes
+  let readyAnswers: ReadyAnswers
   let posterCache: PosterCache?
 
   init(
@@ -32,7 +33,8 @@ final class APIRoutes: @unchecked Sendable {
     enrichmentRoutes: EnrichmentRoutes,
     modelSettingsRoutes: ModelSettingsRoutes,
     notesRoutes: NotesRoutes,
-    moodRoutes: MoodRoutes
+    moodRoutes: MoodRoutes,
+    readyAnswers: ReadyAnswers
   ) {
     self.movieService = movieService
     self.config = config
@@ -42,6 +44,7 @@ final class APIRoutes: @unchecked Sendable {
     self.modelSettingsRoutes = modelSettingsRoutes
     self.notesRoutes = notesRoutes
     self.moodRoutes = moodRoutes
+    self.readyAnswers = readyAnswers
     self.posterCache = (try? PosterCache(
       dir: config.posterCacheDir,
       maxBytes: config.posterCacheMaxBytes
@@ -195,10 +198,7 @@ final class APIRoutes: @unchecked Sendable {
 
     // All of it at once, for an app to keep. Asked again with the last ETag, an unchanged library answers 304 with nothing in it.
     clients.get("library") { request, _ in
-      let db = self.movieService.fluent.db()
-      try await OmdbCacheStore(db: db, logger: self.logger).ensureTable()
-      let library = try await ClientLibrary(try await self.moodRoutes.snapshot(), version: Self.version, db: db)
-      return try library.response(knownTag: request.headers[.ifNoneMatch])
+      try await self.readyAnswers.library.current().response(to: request)
     }
 
     // Who stands out in a film's wide picture. The address, with its tag, comes from the library.
@@ -210,7 +210,7 @@ final class APIRoutes: @unchecked Sendable {
 
     // Everything that has to be worked out about pictures and films. Beside the library, so that nothing there changes.
     clients.get("pictures") { request, _ in
-      try keptAnswer(try await ClientPictures(self.movieService.fluent.db()), knownTag: request.headers[.ifNoneMatch])
+      try await self.readyAnswers.pictures.current().response(to: request)
     }
     clients.get("lines/:id") { request, context in
       try await ClientPictures.line(

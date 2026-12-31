@@ -282,12 +282,12 @@ private final class FakeLooker: Looker, @unchecked Sendable {
 
     @Test func theAnswerOnlyChangesWithWhatIsInIt() async throws {
         try await with { fluent, jellyfin, looker, job in
-            func etag() async throws -> String? { try keptAnswer(try await ClientPictures(fluent.db()), knownTag: nil).headers[.eTag] }
+            func etag() async throws -> String? { try FinishedAnswer(await ClientPictures(fluent.db())).response(knownTag: nil).headers[.eTag] }
             jellyfin.items = ["a": film("a", logo: "l1")]
             await job.readLibrary()
             await finish(job)
             let first = try await etag()
-            let again = try keptAnswer(try await ClientPictures(fluent.db()), knownTag: first)
+            let again = try FinishedAnswer(await ClientPictures(fluent.db())).response(knownTag: first)
             #expect(again.status == .notModified)
             jellyfin.items["b"] = film("b", backdrop: nil)
             await job.readLibrary()
