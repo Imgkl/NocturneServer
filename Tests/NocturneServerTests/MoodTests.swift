@@ -426,6 +426,41 @@ private final class ScriptedMoods: MoodReading, @unchecked Sendable {
         }
     }
 
+    @Test func theLibraryOnlyHasTheCutoutOfThePictureThatIsThere() async throws {
+        try await withTestFluent { fluent in
+            let (_, _, routes) = try await make(fluent, films: ["somebody", "nobody", "new picture", "no picture", "not looked at", "alone"])
+            try await OmdbCacheStore(db: fluent.db(), logger: Logger(label: "test")).ensureTable()
+            func etag() async throws -> String? {
+                try await ClientLibrary(try await routes.snapshot(), version: "test", db: fluent.db()).response(knownTag: nil).headers[.eTag]
+            }
+            for movie in try await Movie.query(on: fluent.db()).all() where movie.jellyfinId != "no picture" {
+                (movie.backdropTag, movie.inSeries) = ("p1", movie.jellyfinId != "alone")
+                try await movie.save(on: fluent.db())
+            }
+            let before = try await etag()
+            for (id, picture, tag) in [("nobody", "p1", nil), ("new picture", "p0", "t1"), ("no picture", "p1", "t1"), ("somebody", "p1", "t1"), ("alone", "p1", "t1"), ("no such film", "p1", "t1")] as [(String, String, String?)] {
+                let row = FilmCutout(jellyfinId: id)
+                (row.picture, row.tag, row.middle, row.face, row.stencil, row.maker) = (picture, tag, 0.487_449, 0.1, tag == nil ? "" : "AAAA", "test")
+                try await row.create(on: fluent.db())
+            }
+            let library = try await ClientLibrary(try await routes.snapshot(), version: "test", db: fluent.db())
+            let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(library)) as? [String: Any], films = try #require(sent?["films"] as? [String: [String: Any]])
+            #expect(films.count == 6)
+            let somebody = try #require(films["somebody"]?["cutout"] as? [String: Any])
+            #expect(somebody["picture"] as? String == "p1" && somebody["tag"] as? String == "t1" && somebody["stencil"] as? String == "AAAA")
+            #expect(somebody["middle"] as? Double == 0.4874 && somebody["face"] as? Double == 0.1)
+            // Looked at and nobody there: said as null. Everything else: no field at all.
+            let nobody = try #require(films["nobody"]?["cutout"] as? [String: Any])
+            #expect(nobody["tag"] is NSNull && nobody["stencil"] as? String == "")
+            for id in ["new picture", "no picture", "not looked at", "alone"] { #expect(films[id]?.keys.contains("cutout") == false, "\(id)") }
+            #expect(try await etag() != before)
+
+            // Jellyfin has another picture for both: the answer is what it was before there were cut-outs.
+            try await Movie.query(on: fluent.db()).filter(\.$backdropTag == "p1").set(\.$backdropTag, to: "p2").update()
+            #expect(try await etag() == before)
+        }
+    }
+
     @Test func awardsAreSaidShortly() {
         #expect(ClientLibrary.awards("Won 1 Oscar. 9 wins total") == "Won 1 Oscar")
         #expect(ClientLibrary.awards("Nominated for 3 Oscars. 7 wins & 63 nominations total") == "Nominated for 3 Oscars")

@@ -23,6 +23,14 @@ final class Movie: Model, @unchecked Sendable {
     @OptionalField(key: "last_played_date")
     var lastPlayedDate: String?
 
+    /// Jellyfin's tag of the wide picture. Changes with the picture.
+    @OptionalField(key: "backdrop_tag")
+    var backdropTag: String?
+
+    /// In a Jellyfin collection with at least one other film.
+    @Field(key: "in_series")
+    var inSeries: Bool
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -33,6 +41,7 @@ final class Movie: Model, @unchecked Sendable {
         self.jellyfinId = jellyfinId
         self.lastSeenAt = lastSeenAt
         self.played = played
+        self.inSeries = false
     }
 }
 

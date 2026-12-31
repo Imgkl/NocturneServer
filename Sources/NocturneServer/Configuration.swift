@@ -22,6 +22,9 @@ final class NocturneConfiguration: @unchecked Sendable {
     var posterCacheDir: String = "/app/data/cache/posters"
     var posterCacheMaxBytes: Int64 = 1_073_741_824  // 1 GiB
 
+    // Cut-outs of the wide pictures, next to the database. Not a cache: they take long to make.
+    var cutoutDir: String = "/app/data/cutouts"
+
     // Jellyfin auto-discovery (UDP broadcast on :7359)
     var jellyfinDiscoveryTimeoutMs: Int = 2000
 
@@ -34,6 +37,7 @@ final class NocturneConfiguration: @unchecked Sendable {
         // Poster cache lives alongside the database so they share volume lifecycle.
         let dbDir = (self.databasePath as NSString).deletingLastPathComponent
         self.posterCacheDir = (dbDir as NSString).appendingPathComponent("cache/posters")
+        self.cutoutDir = (dbDir as NSString).appendingPathComponent("cutouts")
         if let override = ProcessInfo.processInfo.environment["NOCTURNE_POSTER_CACHE_DIR"], !override.isEmpty {
             self.posterCacheDir = override
         }

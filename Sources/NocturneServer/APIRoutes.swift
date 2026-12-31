@@ -201,6 +201,13 @@ final class APIRoutes: @unchecked Sendable {
       return try library.response(knownTag: request.headers[.ifNoneMatch])
     }
 
+    // Who stands out in a film's wide picture. The address, with its tag, comes from the library.
+    let cutouts = CutoutFiles(folder: URL(fileURLWithPath: config.cutoutDir))
+    clients.get("cutouts/:id") { request, context in
+      try await cutouts.response(
+        try context.parameters.require("id"), tag: request.uri.queryParameters["tag"].map { String($0) }, on: self.movieService.fluent.db())
+    }
+
     clients.get("moods/:slug/movies") { _, context in
       let slug = try context.parameters.require("slug")
       let films = try await self.moodRoutes.snapshot().mood(slug).films

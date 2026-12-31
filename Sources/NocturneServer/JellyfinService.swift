@@ -61,24 +61,47 @@ final class JellyfinService: Sendable {
         let id: String
         let played: Bool
         let lastPlayedDate: String?
+        let backdropTag: String?
     }
 
     func fetchAllMovieIds() async throws -> [String] {
         try await fetchAllMovieStubs().map(\.id)
     }
 
-    /// The catalog as id + watched state. `UserData` comes back on every user-scoped item query
-    /// without being listed in `Fields`.
+    /// The catalog as id, watched state and wide picture. `UserData` and the image tags come back on every
+    /// user-scoped item query without being listed in `Fields`.
     func fetchAllMovieStubs() async throws -> [MovieStub] {
         logger.info("Fetching movie IDs from Jellyfin")
+        let items = try await list("Movie")
+        logger.info("Fetched \(items.count) movies from Jellyfin")
+        return items.compactMap { item in
+            guard let id = item.id else { return nil }
+            return MovieStub(
+                id: id, played: item.userData?.played ?? false, lastPlayedDate: item.userData?.lastPlayedDate, backdropTag: item.backdropImageTags?.first)
+        }
+    }
 
-        let queryItems = [
+    /// The films that share a collection with at least one other film.
+    func fetchSeriesFilmIds() async throws -> Set<String> {
+        var ids: Set<String> = []
+        for collection in try await list("BoxSet") {
+            guard let id = collection.id else { continue }
+            let films = Set(try await list("Movie", in: id).compactMap(\.id))
+            if films.count > 1 { ids.formUnion(films) }
+        }
+        return ids
+    }
+
+    /// Everything of one kind, in the whole library or in one collection.
+    private func list(_ kind: String, in collection: String? = nil) async throws -> [BaseItemDto] {
+        var queryItems = [
             "Recursive": "true",
             "SortOrder": "Ascending",
             "Fields": "",
-            "IncludeItemTypes": "Movie",
+            "IncludeItemTypes": kind,
             "SortBy": "SortName"
         ]
+        queryItems["ParentId"] = collection
 
         let queryString = queryItems.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0.value)" }.joined(separator: "&")
 
@@ -89,18 +112,11 @@ final class JellyfinService: Sendable {
         let response = try await httpClient.execute(request, timeout: .seconds(60))
 
         guard response.status == .ok else {
-            throw JellyfinError.httpError(Int(response.status.code), "Failed to fetch movies: \(response.status)")
+            throw JellyfinError.httpError(Int(response.status.code), "Failed to fetch \(kind) items: \(response.status)")
         }
 
         let responseData = try await response.body.collect(upTo: 10 * 1024 * 1024)
-        let itemsResponse = try JSONDecoder().decode(JellyfinItemsResponse.self, from: responseData)
-        let items = itemsResponse.items ?? []
-
-        logger.info("Fetched \(items.count) movies from Jellyfin")
-        return items.compactMap { item in
-            guard let id = item.id else { return nil }
-            return MovieStub(id: id, played: item.userData?.played ?? false, lastPlayedDate: item.userData?.lastPlayedDate)
-        }
+        return try JSONDecoder().decode(JellyfinItemsResponse.self, from: responseData).items ?? []
     }
 
     /// Fetch the full BaseItemDto payload for one movie (used for admin proxy + LLM context building).

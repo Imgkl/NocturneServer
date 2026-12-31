@@ -5,6 +5,18 @@ code, publishes the image and writes the GitHub release from the entry here.
 
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
 
+## v2026.12.5 — 2026-12-31
+
+- **Who stands out in a film's wide picture.** A film that shares a Jellyfin
+  collection with another one can now have `cutout` in
+  `GET /api/v1/clients/library`, and `GET /api/v1/clients/cutouts/{id}?tag=…`
+  gives those who stand out in its backdrop as WebP with transparency, so that an
+  app can lay something behind them. `cutout` says which picture it belongs to,
+  where the largest face is, and where somebody is as 64 x 36 dots. `"tag": null`
+  means that nobody stands out; no `cutout` means that there is none for the
+  picture Jellyfin has now.
+- This version keeps and serves them. It doesn't make them yet.
+
 ## v2026.12.4 — 2026-12-30
 
 - **A symbol for each film.** Each film in `GET /api/v1/clients/library` can now

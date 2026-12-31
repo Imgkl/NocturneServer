@@ -31,6 +31,38 @@ struct ClientLibrary: Codable, Equatable {
         let awardsByName: [AwardCount]?
         /// The name of an SF Symbol in iOS 26 that shows a thing from the film. Missing when none fits.
         let symbol: String?
+        /// Who stands out in the wide picture of a film in a series. Missing until that picture was looked at.
+        let cutout: Cutout?
+    }
+    struct Cutout: Codable, Equatable {
+        /// Jellyfin's tag of the picture it belongs to.
+        let picture: String
+        /// For its address, `cutouts/{id}?tag=`. Null when nobody stands out.
+        let tag: String?
+        let middle: Double
+        let face: Double
+        let stencil: String
+
+        init(_ row: FilmCutout) {
+            picture = row.picture
+            tag = row.tag
+            middle = Self.short(row.middle)
+            face = Self.short(row.face)
+            stencil = row.stencil
+        }
+
+        /// Four digits, so that the answer only changes when something did.
+        private static func short(_ value: Double) -> Double { (value * 10_000).rounded() / 10_000 }
+
+        /// "Nobody" is sent as null: a missing tag would look like an answer that is cut short.
+        func encode(to encoder: Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(picture, forKey: .picture)
+            try fields.encode(tag, forKey: .tag)
+            try fields.encode(middle, forKey: .middle)
+            try fields.encode(face, forKey: .face)
+            try fields.encode(stencil, forKey: .stencil)
+        }
     }
     let version: String
     let moods: [Mood]
@@ -49,6 +81,7 @@ struct ClientLibrary: Codable, Equatable {
         let facts = Dictionary(uniqueKeysWithValues: known.map { ($0.jellyfinId, (imdb: $0.imdbId, awards: $0.omdbAwards)) })
         let counted = Dictionary(uniqueKeysWithValues: try await FilmAwards.query(on: db).all().map { ($0.id ?? "", $0) })
         let symbols = Dictionary(uniqueKeysWithValues: try await FilmSymbol.query(on: db).all().map { ($0.id ?? "", $0.symbol) })
+        let cutouts = try await FilmCutout.current(on: db).mapValues(Cutout.init)
         films = Dictionary(uniqueKeysWithValues: snapshot.library.keys.map { id in
             let best = snapshot.moods(of: id).filter { !$0.why.isEmpty }.min { ($0.rank ?? .max) < ($1.rank ?? .max) }
             let score = facts[id]?.imdb.flatMap { scores[$0] } ?? [:]
@@ -56,7 +89,7 @@ struct ClientLibrary: Codable, Equatable {
                 line: best?.why, imdb: Self.number(score["Internet Movie Database"]), rottenTomatoes: Self.number(score["Rotten Tomatoes"]).map { Int($0) },
                 metacritic: Self.number(score["Metacritic"]).map { Int($0) }, awards: (counted[id]?.summary ?? facts[id]?.awards).flatMap(Self.awards),
                 awardsByName: counted[id].map(\.counts).flatMap { $0.isEmpty ? nil : $0 },
-                symbol: symbols[id] ?? nil))
+                symbol: symbols[id] ?? nil, cutout: cutouts[id]))
         })
     }
 

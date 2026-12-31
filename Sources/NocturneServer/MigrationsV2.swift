@@ -198,6 +198,20 @@ struct AddPlayedToMovies: AsyncMigration {
     }
 }
 
+struct AddPictureAndSeriesToMovies: AsyncMigration {
+    func prepare(on database: Database) async throws {
+        guard let sql = database as? SQLDatabase else { return }
+        try await sqliteAddColumnIfMissing(sql, table: "movies", column: "backdrop_tag", definition: "TEXT")
+        try await sqliteAddColumnIfMissing(sql, table: "movies", column: "in_series", definition: "INTEGER NOT NULL DEFAULT 0")
+    }
+
+    func revert(on database: Database) async throws {
+        guard let sql = database as? SQLDatabase else { return }
+        try? await sql.raw("ALTER TABLE movies DROP COLUMN backdrop_tag").run()
+        try? await sql.raw("ALTER TABLE movies DROP COLUMN in_series").run()
+    }
+}
+
 /// See `SeedMoodTags`.
 struct SeedMissingMoodTags: AsyncMigration {
     func prepare(on database: Database) async throws {}

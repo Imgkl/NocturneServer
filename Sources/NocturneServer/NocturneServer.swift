@@ -217,6 +217,8 @@ let migrationsV2: [any AsyncMigration] = [
     AddCurrentDecisionToMovies(),
     SeedMissingMoodTags(),
     AddPlayedToMovies(),
+    // Before CreateMoods, which reads films and with them every column the model has now.
+    AddPictureAndSeriesToMovies(),
     AddLeadTextToEnrichment(),
     CreateTeachAnswers(),
     CreateMoodRejections(),
@@ -227,6 +229,7 @@ let migrationsV2: [any AsyncMigration] = [
     AddHoldsToMoods(),
     CreateFilmAwards(),
     CreateFilmSymbols(),
+    CreateFilmCutouts(),
 ]
 
 func runMigrations(fluent: Fluent, logger: Logger) async throws {

@@ -124,6 +124,9 @@ final class MovieService {
           throw e
         }
       }
+      // Without an answer everything stays as it was.
+      var series: Set<String>?
+      do { series = try await jellyfinService.fetchSeriesFilmIds() } catch { logger.warning("Jellyfin's collections could not be read: \(error)") }
       stats.moviesFound = stubs.count
       self.lastSyncStats = stats
 
@@ -141,11 +144,15 @@ final class MovieService {
             existing.lastSeenAt = now
             existing.played = stub.played
             existing.lastPlayedDate = stub.lastPlayedDate
+            existing.backdropTag = stub.backdropTag
+            if let series { existing.inSeries = series.contains(jid) }
             try await existing.save(on: fluent.db())
             stats.moviesUpdated += 1
           } else {
             let movie = Movie(jellyfinId: jid, lastSeenAt: now, played: stub.played)
             movie.lastPlayedDate = stub.lastPlayedDate
+            movie.backdropTag = stub.backdropTag
+            movie.inSeries = series?.contains(jid) ?? false
             try await movie.save(on: fluent.db())
             stats.moviesUpdated += 1
           }
