@@ -208,6 +208,15 @@ final class APIRoutes: @unchecked Sendable {
         try context.parameters.require("id"), tag: request.uri.queryParameters["tag"].map { String($0) }, on: self.movieService.fluent.db())
     }
 
+    // Everything that has to be worked out about pictures and films. Beside the library, so that nothing there changes.
+    clients.get("pictures") { request, _ in
+      try keptAnswer(try await ClientPictures(self.movieService.fluent.db()), knownTag: request.headers[.ifNoneMatch])
+    }
+    clients.get("lines/:id") { request, context in
+      try await ClientPictures.line(
+        try context.parameters.require("id"), tag: request.uri.queryParameters["tag"].map { String($0) }, on: self.movieService.fluent.db())
+    }
+
     clients.get("moods/:slug/movies") { _, context in
       let slug = try context.parameters.require("slug")
       let films = try await self.moodRoutes.snapshot().mood(slug).films

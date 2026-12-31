@@ -4,6 +4,21 @@ Versions are calendar-based (`vYYYY.MM.N`). Pushing a version tag tests the
 code, publishes the image and writes the GitHub release from the entry here.
 
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
+The looker is `:<version>-looker`, or `:latest-looker`.
+
+## v2026.12.6 — 2026-12-31
+
+- **What an app needs to know about a picture or a film, worked out once by the
+  server.** `GET /api/v1/clients/pictures` has, for films, shows, seasons and
+  episodes: a poster's colours and the corner with room in it, where to cut the
+  wide picture and how bright its top is, the part of the logo with something on
+  it and how to draw it, how dark the wide picture has to be behind the logo, and
+  which part of a film isn't black bars. `GET /api/v1/clients/lines/{id}?tag=…`
+  gives a film's colours from beginning to end, 768 bytes. Every part says which
+  picture or file it was made from; what isn't known is left out.
+- A second container, the looker, does that work: without keys and without
+  internet, one thing at a time, and never while somebody watches something in
+  Jellyfin. It is optional; see the README. Everything else stays as it was.
 
 ## v2026.12.5 — 2026-12-31
 

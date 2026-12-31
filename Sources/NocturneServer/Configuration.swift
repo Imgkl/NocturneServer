@@ -25,6 +25,9 @@ final class NocturneConfiguration: @unchecked Sendable {
     // Cut-outs of the wide pictures, next to the database. Not a cache: they take long to make.
     var cutoutDir: String = "/app/data/cutouts"
 
+    /// Where the looker is, the container that looks at pictures and films (`looker/`). Without it nothing is looked at.
+    var lookerUrl: String? = nil
+
     // Jellyfin auto-discovery (UDP broadcast on :7359)
     var jellyfinDiscoveryTimeoutMs: Int = 2000
 
@@ -38,6 +41,9 @@ final class NocturneConfiguration: @unchecked Sendable {
         let dbDir = (self.databasePath as NSString).deletingLastPathComponent
         self.posterCacheDir = (dbDir as NSString).appendingPathComponent("cache/posters")
         self.cutoutDir = (dbDir as NSString).appendingPathComponent("cutouts")
+        if let url = ProcessInfo.processInfo.environment["NOCTURNE_LOOKER_URL"], !url.isEmpty {
+            self.lookerUrl = url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
         if let override = ProcessInfo.processInfo.environment["NOCTURNE_POSTER_CACHE_DIR"], !override.isEmpty {
             self.posterCacheDir = override
         }

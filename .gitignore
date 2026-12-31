@@ -34,3 +34,6 @@ data/
 # Built page (the frontend's own public/ folder is source)
 /public/
 secrets
+
+# Python
+__pycache__/

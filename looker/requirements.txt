@@ -1,0 +1,3 @@
+numpy==2.6.0
+opencv-python-headless==5.1.0.95
+pillow==13.0.0

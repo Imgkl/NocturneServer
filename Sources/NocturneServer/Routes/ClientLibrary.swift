@@ -1,8 +1,6 @@
-import Crypto
 import FluentKit
 import FluentSQL
 import Foundation
-import HTTPTypes
 import Hummingbird
 
 /// All an app needs to know about the moods, in one small answer it can keep on the device.
@@ -117,16 +115,5 @@ struct ClientLibrary: Codable, Equatable {
     }
 
     /// The whole answer, or just "nothing changed" to an app that already has it.
-    func response(knownTag: String?) throws -> Response {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(self)
-        let tag = "\"\(SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined())\""
-        var headers: HTTPFields = [.eTag: tag, .cacheControl: "no-cache"]
-        if let knownTag, knownTag.split(separator: ",").contains(where: { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "W/", with: "") == tag }) {
-            return Response(status: .notModified, headers: headers)
-        }
-        headers[.contentType] = "application/json; charset=utf-8"
-        return Response(status: .ok, headers: headers, body: responseBody(from: data))
-    }
+    func response(knownTag: String?) throws -> Response { try keptAnswer(self, knownTag: knownTag) }
 }

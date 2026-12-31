@@ -38,3 +38,12 @@ jobs:
       - run: npm ci
       - run: npx tsc -p tsconfig.app.json --noEmit
       - run: npm run build
+
+  looker:
+    name: Looker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t looker looker
+      - run: docker run --rm --network none looker python test.py

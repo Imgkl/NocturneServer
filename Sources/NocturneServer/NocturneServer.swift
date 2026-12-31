@@ -119,7 +119,13 @@ struct NocturneServerApp {
         let awardsJob = AwardsJob(
             fluent: fluent, source: { try await wikipedia.source(title: $0) }, summary: { try await awardsResolver.freshSummary(imdbId: $0) })
         let symbolsJob = SymbolsJob(fluent: fluent, picker: SymbolPicker(anthropic: anthropic, settings: settingsStore), budget: budget, apiKey: apiKey)
-        movieService.onRefresh = { [moodJob] in
+        var looksJob: LooksJob?
+        if let url = appConfig.lookerUrl {
+            nonisolated(unsafe) let films = movieService
+            looksJob = LooksJob(fluent: fluent, source: { films.jellyfinService }, looker: HTTPLooker(url: url, client: httpClient))
+        }
+        movieService.onRefresh = { [moodJob, looksJob] in
+            Task { await looksJob?.readLibrary() }
             Task {
                 await letterboxd.refresh()
                 await moodJob.settle()
@@ -127,6 +133,8 @@ struct NocturneServerApp {
                 await awardsJob.refresh()
             }
         }
+
+        let looking = Task { [looksJob] in await looksJob?.run() }
 
         // Start realtime listener if configured
         var realtime: JellyfinRealtimeService? = nil
@@ -169,6 +177,7 @@ struct NocturneServerApp {
         } catch {
             logger.error("Server runService error: \(error)")
         }
+        looking.cancel()
         // Stop realtime first
         if let rt = realtime { await rt.stop() }
         // Shutdown in order: HTTP client, then event loop group (async)
@@ -230,6 +239,7 @@ let migrationsV2: [any AsyncMigration] = [
     CreateFilmAwards(),
     CreateFilmSymbols(),
     CreateFilmCutouts(),
+    CreateLooks(),
 ]
 
 func runMigrations(fluent: Fluent, logger: Logger) async throws {

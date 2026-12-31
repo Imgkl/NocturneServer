@@ -1,6 +1,6 @@
 name: release
 
-# A version tag (vYYYY.MM.N) tests the code, publishes the image for amd64 and arm64,
+# A version tag (vYYYY.MM.N) tests the code, publishes the server and the looker for amd64 and arm64,
 # and writes the GitHub release from that version's entry in CHANGELOG.md.
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
 
   # Each platform is built on its own kind of machine, so nothing is emulated.
   image:
-    name: Image (${{ matrix.arch }})
+    name: Image (${{ matrix.image }}, ${{ matrix.arch }})
     needs: [notes, test]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -36,9 +36,13 @@ jobs:
       packages: write
     strategy:
       matrix:
+        image: [server, looker]
+        arch: [amd64, arm64]
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { image: server, context: . }
+          - { image: looker, context: looker, suffix: -looker }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/login-action@v4
@@ -49,15 +53,15 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
-          context: .
+          context: ${{ matrix.context }}
           platforms: linux/${{ matrix.arch }}
           push: true
           provenance: false
-          cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+          cache-from: type=gha,scope=${{ matrix.arch }}${{ matrix.suffix }}
+          cache-to: type=gha,scope=${{ matrix.arch }}${{ matrix.suffix }},mode=max
           build-args: NOCTURNE_VERSION=${{ github.ref_name }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
-          tags: ${{ env.IMAGE }}:${{ github.ref_name }}-${{ matrix.arch }}
+          tags: ${{ env.IMAGE }}:${{ github.ref_name }}${{ matrix.suffix }}-${{ matrix.arch }}
 
   release:
     name: Release
@@ -77,8 +81,10 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       - name: Join both platforms under one tag
         run: |
-          docker buildx imagetools create -t "$IMAGE:$TAG" -t "$IMAGE:latest" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
-          docker buildx imagetools inspect "$IMAGE:$TAG"
+          for suffix in "" -looker; do
+            docker buildx imagetools create -t "$IMAGE:$TAG$suffix" -t "$IMAGE:latest$suffix" "$IMAGE:$TAG$suffix-amd64" "$IMAGE:$TAG$suffix-arm64"
+            docker buildx imagetools inspect "$IMAGE:$TAG$suffix"
+          done
       - name: Write the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

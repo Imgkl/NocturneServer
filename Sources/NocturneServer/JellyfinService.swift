@@ -6,7 +6,7 @@ import NIOHTTP1
 
 final class JellyfinService: Sendable {
     let httpClient: HTTPClient
-    private let userId: String
+    let userId: String
     let baseURL: String
     let apiKey: String
     private let deviceId: String
