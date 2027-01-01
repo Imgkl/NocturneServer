@@ -14,6 +14,39 @@ struct Findings: Sendable {
         let found: Found
         let failed: [String: String]
     }
+    /// One pass over a film. Only the looker can read `faces`.
+    struct Keys: Decodable, Sendable {
+        let faces: Data
+        let strip: FilmStrip?
+        let sheets: [Data]
+
+        var isSensible: Bool {
+            guard let strip else { return sheets.isEmpty && !faces.isEmpty }
+            return !faces.isEmpty && strip.isSensible && strip.sheets == sheets.count && sheets.allSatisfy { $0.starts(with: Data("RIFF".utf8)) }
+        }
+    }
+    /// A portrait for `people`: what is known of it, or the picture itself.
+    struct Face: Encodable, Sendable { let id: String; let numbers: Data?; let picture: Data? }
+    struct People: Decodable, Sendable {
+        /// Of every picture that was sent. Nil: no face in it.
+        let numbers: [String: Data?]
+        /// Seconds from, to. Everybody who could be looked for, found or not.
+        let seen: [String: [[Double]]]
+        let known: Data
+
+        var isSensible: Bool {
+            numbers.values.allSatisfy { $0.map { $0.count == 512 } ?? true } && !known.isEmpty
+                && seen.values.allSatisfy { spans in
+                    spans.allSatisfy { $0.count == 2 && $0[0].isFinite && $0[1].isFinite && 0 <= $0[0] && $0[0] <= $0[1] } && zip(spans, spans.dropFirst()).allSatisfy { $0[1] < $1[0] }
+                }
+        }
+    }
+    /// Who is in one picture, the largest face first.
+    struct InPicture: Decodable, Sendable {
+        struct Person: Codable, Sendable { let id: String; let box: [Double] }
+        let people: [Person]
+        let unnamed: Int
+    }
 
     static func isShare(_ value: Double) -> Bool { value.isFinite && (0...1).contains(value) }
     /// Left, top, width, height, with something in it and nothing beyond the edge.
@@ -36,6 +69,11 @@ protocol Looker: Sendable {
     /// `middle`: of whoever stands out in the wide picture, when that is known from a cut-out.
     func pictures(_ want: [Look.Part], _ pictures: [Look.Part: Data], shape: Double, middle: Double?) async throws -> Findings.Pictures
     func film(_ file: Seen.File) async throws -> Findings.Film
+    /// - Parameter area: the part of its picture without black bars, if that is known.
+    func keys(_ file: Seen.File, area: [Double]?) async throws -> Findings.Keys
+    func people(faces: Data, cast: [Findings.Face]) async throws -> Findings.People
+    /// - Parameter known: of this film, from `people`.
+    func look(at picture: Data, known: Data) async throws -> Findings.InPicture
     /// The looker drops a film when it doesn't hear this for a few seconds.
     func goOn() async throws
     func stop() async
@@ -63,18 +101,34 @@ struct HTTPLooker: Looker {
         return try JSONDecoder().decode(Findings.Film.self, from: try await send("film", try JSONEncoder().encode(question), within: .minutes(60)))
     }
 
+    func keys(_ file: Seen.File, area: [Double]?) async throws -> Findings.Keys {
+        struct Question: Encodable { let path: String; let size: Int64; let seconds: Double; let area: [Double]? }
+        let question = Question(path: file.path, size: file.size, seconds: Double(file.ticks) / 10_000_000, area: area)
+        return try JSONDecoder().decode(Findings.Keys.self, from: try await send("keys", try JSONEncoder().encode(question), within: .minutes(60), upTo: 128))
+    }
+
+    func people(faces: Data, cast: [Findings.Face]) async throws -> Findings.People {
+        struct Question: Encodable { let faces: Data; let cast: [Findings.Face] }
+        return try JSONDecoder().decode(Findings.People.self, from: try await send("people", try JSONEncoder().encode(Question(faces: faces, cast: cast)), within: .minutes(15), upTo: 16))
+    }
+
+    func look(at picture: Data, known: Data) async throws -> Findings.InPicture {
+        struct Question: Encodable { let picture: Data; let known: Data }
+        return try JSONDecoder().decode(Findings.InPicture.self, from: try await send("look", try JSONEncoder().encode(Question(picture: picture, known: known)), within: .seconds(3)))
+    }
+
     func goOn() async throws { _ = try await send("go-on", Data(), within: .seconds(5)) }
 
     func stop() async { _ = try? await send("stop", Data(), within: .seconds(5)) }
 
-    private func send(_ path: String, _ body: Data?, within: TimeAmount) async throws -> Data {
+    private func send(_ path: String, _ body: Data?, within: TimeAmount, upTo megabytes: Int = 1) async throws -> Data {
         var request = HTTPClientRequest(url: "\(url)/\(path)")
         if let body {
             request.method = .POST
             request.body = .bytes(ByteBuffer(data: body))
         }
         let response = try await client.execute(request, timeout: within)
-        let data = Data(buffer: try await response.body.collect(upTo: 1024 * 1024))
+        let data = Data(buffer: try await response.body.collect(upTo: megabytes * 1024 * 1024))
         guard response.status == .ok else {
             struct Failure: Decodable { let error: String }
             let why = (try? JSONDecoder().decode(Failure.self, from: data))?.error ?? "\(response.status)"

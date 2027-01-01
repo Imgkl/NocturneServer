@@ -7,7 +7,7 @@ COPY models /app/models
 COPY *.py /app/
 WORKDIR /app
 USER 1000:1000
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OPENCV_LOG_LEVEL=ERROR
 EXPOSE 3243
 # Clears away what is left of a film that was dropped in the middle.
 ENTRYPOINT ["tini", "--"]

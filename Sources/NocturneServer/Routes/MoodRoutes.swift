@@ -169,7 +169,7 @@ struct MoodRoutes: Sendable {
         let newCost: Double
     }
 
-    func addRoutes(to api: RouterGroup<BasicRequestContext>) {
+    func addRoutes(to api: RouterGroup<ServerContext>) {
         let moods = api.group("moods")
         moods.get("") { _, _ in try jsonResponse(Moods(moods: try await self.snapshot().summaries())) }
         moods.get(":slug") { request, context in
@@ -273,14 +273,14 @@ struct MoodRoutes: Sendable {
         String((text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit))
     }
 
-    private func mood(_ context: BasicRequestContext) async throws -> Mood {
+    private func mood(_ context: ServerContext) async throws -> Mood {
         let slug = try context.parameters.require("slug")
         guard let mood = try await Mood.find(slug, on: job.fluent.db()) else { throw MoodError.unknownMood(slug) }
         return mood
     }
 
     /// The mood and film a request names, checked to exist.
-    private func pair(_ context: BasicRequestContext) async throws -> (String, String) {
+    private func pair(_ context: ServerContext) async throws -> (String, String) {
         let slug = try await mood(context).slug, id = try context.parameters.require("id")
         guard try await Movie.query(on: job.fluent.db()).filter(\.$jellyfinId == id).count() > 0 else { throw HTTPError(.notFound, message: "That film is not in the library") }
         return (slug, id)

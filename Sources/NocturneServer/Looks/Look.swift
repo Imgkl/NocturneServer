@@ -7,7 +7,8 @@ import Hummingbird
 /// What was found in one picture or one film, or that it failed and when to try again.
 final class Look: Model, @unchecked Sendable {
     static let schema = "looks"
-    enum Part: String, Codable, CaseIterable, Sendable { case poster, backdrop, logo, wall, film }
+    /// `keys`: one pass over the key pictures of a film. `people`: who the faces in them are.
+    enum Part: String, Codable, CaseIterable, Sendable { case poster, backdrop, logo, wall, film, keys, people }
 
     /// The Jellyfin id, a space, the part.
     @ID(custom: "id", generatedBy: .user) var id: String?
@@ -15,8 +16,10 @@ final class Look: Model, @unchecked Sendable {
     @Field(key: "origin") var origin: String
     /// As an app gets it. Nil after a failure.
     @OptionalField(key: "found_json") var foundJson: String?
-    /// The colours of a film, 768 bytes.
+    /// What is sent at an address of its own: the colours of a film (768 bytes), the list of its sheets, its people.
     @OptionalField(key: "line") var line: Data?
+    /// What the looker has to know to name somebody in a new picture of this film. Only it can read that.
+    @OptionalField(key: "known") var known: Data?
     @OptionalField(key: "maker") var maker: String?
     @Field(key: "tries") var tries: Int
     @OptionalField(key: "again_at") var againAt: Date?
@@ -29,6 +32,8 @@ final class Look: Model, @unchecked Sendable {
     }
 
     static func key(_ id: String, _ part: Part) -> String { "\(id) \(part.rawValue)" }
+
+    func found<T: Decodable>(_ type: T.Type) throws -> T? { try foundJson.map { try JSONDecoder().decode(T.self, from: Data($0.utf8)) } }
 }
 
 /// `clients/pictures`: everything about pictures and films that has to be worked out, so that an app only draws.
@@ -74,6 +79,20 @@ struct ClientPictures: Encodable {
         let area: [Double]?
         /// Tag of the colours, for `clients/lines/{id}?tag=`.
         let line: String?
+        /// Tag of who is in it and when, for `clients/people/{id}?tag=`.
+        var people: String?
+        /// Tag of its small pictures, for `clients/strips/{id}?tag=`.
+        var strip: String?
+    }
+    /// What `keys` leaves: where the numbers of the faces are, and the tag of the sheets.
+    struct Keys: Codable, Equatable {
+        let faces: String
+        let strip: String?
+    }
+    struct People: Codable, Equatable {
+        let people: String
+        /// `CastMember.digest` of the cast it was made with.
+        let cast: String
     }
     struct Item: Encodable {
         var poster: Poster?
@@ -101,22 +120,54 @@ struct ClientPictures: Encodable {
                 return try decoder.decode(T.self, from: Data(look.json.utf8))
             }
             var item = Item(poster: try found(.poster), backdrop: try found(.backdrop), logo: try found(.logo), wall: try found(.wall), film: try found(.film))
-            if item.film?.area == nil && item.film?.line == nil { item.film = nil }
+            let people: People? = try found(.people), keys: Keys? = try found(.keys)
+            if (people != nil || keys?.strip != nil), let file = seen.file {
+                if item.film == nil { item.film = Film(source: file.source, size: file.size, ticks: file.ticks, area: nil, line: nil) }
+                item.film?.people = people?.people
+                item.film?.strip = keys?.strip
+            }
+            if let film = item.film, film.area == nil && film.line == nil && film.people == nil && film.strip == nil { item.film = nil }
             if item.poster != nil || item.backdrop != nil || item.logo != nil || item.wall != nil || item.film != nil { items[id] = item }
         }
     }
 
     /// The colours of a film behind their address. Another tag, or another file by now: not there.
     static func line(_ id: String, tag: String?, on db: Database) async throws -> Response {
-        guard let tag, let look = try await Look.find(Look.key(id, .film), on: db), let line = look.line, Self.tag(line) == tag,
-            let item = try await LibraryItem.find(id, on: db), try JSONDecoder().decode(Seen.self, from: Data(item.seenJson.utf8)).origin(of: .film) == look.origin
-        else {
-            var none = try jsonResponse(ErrorResponse(error: "HTTP Error", message: "No such line", status: 404), status: .notFound)
-            none.headers[.cacheControl] = "no-store"
-            return none
-        }
-        return Response(
-            status: .ok, headers: [.contentType: "application/octet-stream", .cacheControl: "public, max-age=31536000, immutable"], body: responseBody(from: line))
+        guard let tag, let line = try await look(id, .film, on: db)?.line, Self.tag(line) == tag else { return try missing("line") }
+        return forEver(line, "application/octet-stream")
+    }
+
+    /// Who is in a film and when. The very bytes the tag was made of.
+    static func people(_ id: String, tag: String?, on db: Database) async throws -> Response {
+        guard let tag, let people = try await look(id, .people, on: db)?.line, Self.tag(people) == tag else { return try missing("people") }
+        return forEver(people, "application/json; charset=utf-8")
+    }
+
+    /// The list of a film's sheets, or one of them.
+    static func strip(_ id: String, tag: String?, sheet: Int? = nil, files: FilmFiles, on db: Database) async throws -> Response {
+        guard let tag, let look = try await look(id, .keys, on: db), let list = look.line, try look.found(Keys.self)?.strip == tag else { return try missing("strip") }
+        guard let sheet else { return forEver(list, "application/json; charset=utf-8") }
+        guard let data = files.readSheet(id, tag, sheet) else { return try missing("sheet") }
+        return forEver(data, "image/webp")
+    }
+
+    /// What was found, unless it belongs to a file that Jellyfin has no longer.
+    static func look(_ id: String, _ part: Look.Part, on db: Database) async throws -> Look? {
+        guard let look = try await Look.find(Look.key(id, part), on: db), look.foundJson != nil, let item = try await LibraryItem.find(id, on: db),
+            try JSONDecoder().decode(Seen.self, from: Data(item.seenJson.utf8)).origin(of: part) == look.origin
+        else { return nil }
+        return look
+    }
+
+    /// There may be something at this address soon, so nobody should remember that there was nothing.
+    private static func missing(_ what: String) throws -> Response {
+        var none = try jsonResponse(ErrorResponse(error: "HTTP Error", message: "No such \(what)", status: 404), status: .notFound)
+        none.headers[.cacheControl] = "no-store"
+        return none
+    }
+
+    private static func forEver(_ data: Data, _ type: String) -> Response {
+        Response(status: .ok, headers: [.contentType: type, .cacheControl: "public, max-age=31536000, immutable"], body: responseBody(from: data))
     }
 
     static func tag(_ data: Data) -> String { SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined() }

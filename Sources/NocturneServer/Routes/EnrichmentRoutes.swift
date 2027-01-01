@@ -80,7 +80,7 @@ struct EnrichmentRoutes: Sendable {
         let runningId: UUID
     }
 
-    func addRoutes(to api: RouterGroup<BasicRequestContext>) {
+    func addRoutes(to api: RouterGroup<ServerContext>) {
         let group = api.group("admin").group("enrichment")
 
         group.post("coverage") { _, _ in

@@ -19,10 +19,13 @@ private final class LooksJellyfin: LooksSource, @unchecked Sendable {
         onPicture()
         return Data("\(id) \(part.rawValue)".utf8)
     }
-    func isAnybodyWatching() async throws -> Bool {
+    func playing() async throws -> Set<String> {
         guard let watching else { throw LookerError.cannot("Jellyfin is away") }
-        return watching
+        return watching ? ["something"] : []
     }
+    func begun() async throws -> Set<String> { [] }
+    func cast(of ids: [String]?) async throws -> [String: [CastMember]] { [:] }
+    func portrait(of person: String) async throws -> Data? { nil }
 }
 
 private final class FakeLooker: Looker, @unchecked Sendable {
@@ -49,6 +52,9 @@ private final class FakeLooker: Looker, @unchecked Sendable {
         if let filmFails { throw filmFails }
         return film
     }
+    func keys(_ file: Seen.File, area: [Double]?) async throws -> Findings.Keys { throw Away() }
+    func people(faces: Data, cast: [Findings.Face]) async throws -> Findings.People { throw Away() }
+    func look(at picture: Data, known: Data) async throws -> Findings.InPicture { throw Away() }
     func goOn() async throws { heard += 1 }
     func stop() async { stopped += 1 }
 }
@@ -63,7 +69,7 @@ private final class FakeLooker: Looker, @unchecked Sendable {
     private func with(_ body: (Fluent, LooksJellyfin, FakeLooker, LooksJob) async throws -> Void) async throws {
         try await withTestFluent { fluent in
             let jellyfin = LooksJellyfin(), looker = FakeLooker()
-            try await body(fluent, jellyfin, looker, LooksJob(fluent: fluent, source: { jellyfin }, looker: looker, pause: .milliseconds(5)))
+            try await body(fluent, jellyfin, looker, LooksJob(fluent: fluent, source: { jellyfin }, looker: looker, files: FilmFiles(folder: URL(fileURLWithPath: "/nowhere")), pause: .milliseconds(5)))
         }
     }
 
@@ -207,7 +213,7 @@ private final class FakeLooker: Looker, @unchecked Sendable {
     @Test func aFailureIsTriedAgainLaterAndNotInALoop() async throws {
         try await withTestFluent { fluent in
             let jellyfin = LooksJellyfin(), looker = FakeLooker(), clock = Clock()
-            let job = LooksJob(fluent: fluent, source: { jellyfin }, looker: looker, now: { clock.now })
+            let job = LooksJob(fluent: fluent, source: { jellyfin }, looker: looker, files: FilmFiles(folder: URL(fileURLWithPath: "/nowhere")), now: { clock.now })
             jellyfin.items = ["a": film("a", backdrop: nil, logo: "l1")]
             looker.parts = [.logo]
             // Beyond the edge, an unknown word, nothing at all.
@@ -318,12 +324,12 @@ private final class FakeLooker: Looker, @unchecked Sendable {
             """#.utf8)).map(\.seen)
         let film = try #require(items[0]), season = try #require(items[1]), episode = try #require(items[2]), soon = try #require(items[3])
         #expect(items[4] == nil)
-        #expect(Look.Part.allCases.map { film.origin(of: $0) } == ["p", "b", "l", "b l 1920x800", "a 8123456789 64800000000"] && film.wallShape == 2.4)
-        #expect(Look.Part.allCases.map { season.origin(of: $0) } == ["p", nil, nil, nil, nil])
-        #expect(Look.Part.allCases.map { episode.origin(of: $0) } == [nil, nil, nil, nil, "e 5 6"])
+        #expect(Look.Part.allCases.map { film.origin(of: $0) } == ["p", "b", "l", "b l 1920x800"] + Array(repeating: "a 8123456789 64800000000", count: 3) && film.wallShape == 2.4)
+        #expect(Look.Part.allCases.map { season.origin(of: $0) } == ["p", nil, nil, nil, nil, nil, nil])
+        #expect(Look.Part.allCases.map { episode.origin(of: $0) } == [nil, nil, nil, nil, "e 5 6", "e 5 6", "e 5 6"])
         #expect(Look.Part.allCases.allSatisfy { soon.origin(of: $0) == nil })
         let show = Seen(kind: .series, poster: "p", backdrop: "b", logo: nil, file: nil, added: "")
-        #expect(Look.Part.allCases.map { show.origin(of: $0) } == ["p", "b", nil, "b - 16x9", nil] && show.wallShape == 16.0 / 9)
+        #expect(Look.Part.allCases.map { show.origin(of: $0) } == ["p", "b", nil, "b - 16x9", nil, nil, nil] && show.wallShape == 16.0 / 9)
     }
 }
 

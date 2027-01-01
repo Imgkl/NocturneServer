@@ -6,8 +6,18 @@ protocol LooksSource: Sendable {
     /// Every film, show, season and episode, or only this one.
     func seen(only id: String?) async throws -> [String: Seen]
     func picture(_ part: Look.Part, of id: String) async throws -> Data
-    /// Throws when it can't be found out.
-    func isAnybodyWatching() async throws -> Bool
+    /// What is open anywhere, playing or paused. Throws when it can't be found out.
+    func playing() async throws -> Set<String>
+    /// Films and episodes that were begun and not finished.
+    func begun() async throws -> Set<String>
+    /// Who plays in every film and every episode, or only in these.
+    func cast(of ids: [String]?) async throws -> [String: [CastMember]]
+    /// Somebody's picture as it is stored. Nil when there is none.
+    func portrait(of person: String) async throws -> Data?
+}
+
+extension LooksSource {
+    func isAnybodyWatching() async throws -> Bool { try await !playing().isEmpty }
 }
 
 extension JellyfinService: LooksSource {
@@ -15,7 +25,7 @@ extension JellyfinService: LooksSource {
         var query = "Recursive=true&IncludeItemTypes=Movie,Series,Season,Episode&Fields=MediaSources,DateCreated&EnableUserData=false"
         if let id { query += "&Ids=\(id)" }
         let answer = try JSONDecoder().decode(Items<SeenDto>.self, from: try await get("Users/\(userId)/Items?\(query)", within: 120, upTo: 128))
-        return Dictionary(answer.Items.compactMap { item in item.seen.map { (item.Id.lowercased().replacingOccurrences(of: "-", with: ""), $0) } }, uniquingKeysWith: { $1 })
+        return Dictionary(answer.Items.compactMap { item in item.seen.map { (jellyfinId(item.Id), $0) } }, uniquingKeysWith: { $1 })
     }
 
     /// The very addresses the app used: the same picture in another size gives other numbers.
@@ -28,9 +38,32 @@ extension JellyfinService: LooksSource {
         return try await get("Items/\(id)/Images/\(name)", within: 60, upTo: 64)
     }
 
-    func isAnybodyWatching() async throws -> Bool {
-        struct Session: Decodable { struct Playing: Decodable {}; let NowPlayingItem: Playing? }
-        return try JSONDecoder().decode([Session].self, from: try await get("Sessions", within: 5, upTo: 16)).contains { $0.NowPlayingItem != nil }
+    func playing() async throws -> Set<String> {
+        struct Session: Decodable { struct Playing: Decodable { let Id: String? }; let NowPlayingItem: Playing? }
+        let sessions = try JSONDecoder().decode([Session].self, from: try await get("Sessions", within: 5, upTo: 16))
+        return Set(sessions.compactMap { $0.NowPlayingItem.map { jellyfinId($0.Id ?? "") } })
+    }
+
+    func begun() async throws -> Set<String> {
+        struct Begun: Decodable { let Id: String }
+        let query = "Recursive=true&IncludeItemTypes=Movie,Episode&Filters=IsResumable&EnableImages=false&EnableUserData=false"
+        let answer = try JSONDecoder().decode(Items<Begun>.self, from: try await get("Users/\(userId)/Items?\(query)", within: 60, upTo: 16))
+        return Set(answer.Items.map { jellyfinId($0.Id) })
+    }
+
+    func cast(of ids: [String]?) async throws -> [String: [CastMember]] {
+        var query = "Recursive=true&IncludeItemTypes=Movie,Episode&Fields=People&EnableImages=false&EnableUserData=false"
+        if let ids { query += "&Ids=\(ids.joined(separator: ","))" }
+        let answer = try JSONDecoder().decode(Items<CastDto>.self, from: try await get("Users/\(userId)/Items?\(query)", within: 180, upTo: 128))
+        return Dictionary(answer.Items.map { (jellyfinId($0.Id), $0.cast) }, uniquingKeysWith: { $1 })
+    }
+
+    func portrait(of person: String) async throws -> Data? {
+        do {
+            return try await get("Items/\(person)/Images/Primary", within: 60, upTo: 64)
+        } catch JellyfinError.httpError(404, _) {
+            return nil
+        }
     }
 
     private func get(_ path: String, within seconds: Int64, upTo megabytes: Int) async throws -> Data {

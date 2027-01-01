@@ -20,7 +20,7 @@ struct ModelSettingsRoutes: Sendable {
         let model_fallback: Bool?
     }
 
-    func addRoutes(to api: RouterGroup<BasicRequestContext>) {
+    func addRoutes(to api: RouterGroup<ServerContext>) {
         let group = api.group("settings")
         group.get("models") { _, _ in try jsonResponse(try await self.current()) }
         group.post("models") { request, context in

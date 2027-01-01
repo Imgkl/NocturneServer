@@ -30,7 +30,7 @@ struct Seen: Codable, Equatable, Sendable {
         case .wall:
             guard let backdrop = origin(of: .backdrop) else { return nil }
             return "\(backdrop) \(logo ?? "-") \(shape.map { "\($0.width)x\($0.height)" } ?? "16x9")"
-        case .film:
+        case .film, .keys, .people:
             guard kind == .movie || kind == .episode, let file else { return nil }
             return "\(file.source) \(file.size) \(file.ticks)"
         }

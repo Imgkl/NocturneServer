@@ -6,6 +6,23 @@ code, publishes the image and writes the GitHub release from the entry here.
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
 The looker is `:<version>-looker`, or `:latest-looker`.
 
+## v2027.01.0 — 2027-01-01
+
+- **Who is that?** With `NOCTURNE_LEARN=night` the looker also goes through whole
+  films, at night, and right away for one that has just come. It compares the faces
+  in them with the cast's pictures in Jellyfin. `GET /api/v1/clients/people/{id}?tag=…`
+  gives the cast and when each of them can be seen, and
+  `POST /api/v1/clients/people/{id}/look?tag=…&at=…` with a picture of a film that is
+  open says who is in it, and where. Nothing is asked outside. A picture an app sends
+  is never written down, and of the faces in a film only numbers are kept.
+- **Small pictures to move through a film with.** `GET /api/v1/clients/strips/{id}?tag=…`
+  has one for every ten seconds, 30 on a sheet, HDR in ordinary colours.
+- `film` in `GET /api/v1/clients/pictures` has the two tags, `people` and `strip`, once
+  they are there. Everything else stays as it was, and without the setting nothing of
+  this happens.
+- A server that is stopped in the middle of a film goes on with it after the start,
+  not an hour later.
+
 ## v2026.12.7 — 2026-12-31
 
 - **The large answers are ready before an app asks.** `GET /api/v1/clients/library`

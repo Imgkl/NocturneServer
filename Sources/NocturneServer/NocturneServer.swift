@@ -119,11 +119,12 @@ struct NocturneServerApp {
         let awardsJob = AwardsJob(
             fluent: fluent, source: { try await wikipedia.source(title: $0) }, summary: { try await awardsResolver.freshSummary(imdbId: $0) })
         let symbolsJob = SymbolsJob(fluent: fluent, picker: SymbolPicker(anthropic: anthropic, settings: settingsStore), budget: budget, apiKey: apiKey)
-        var looksJob: LooksJob?
-        if let url = appConfig.lookerUrl {
-            nonisolated(unsafe) let films = movieService
-            looksJob = LooksJob(fluent: fluent, source: { films.jellyfinService }, looker: HTTPLooker(url: url, client: httpClient))
+        nonisolated(unsafe) let films = movieService
+        let looker = appConfig.lookerUrl.map { HTTPLooker(url: $0, client: httpClient) }
+        let looksJob = looker.map {
+            LooksJob(fluent: fluent, source: { films.jellyfinService }, looker: $0, files: appConfig.filmFiles, learning: appConfig.learning)
         }
+        let lookAt = LookAt(fluent: fluent, source: { films.jellyfinService }, looker: looker)
         movieService.onRefresh = { [moodJob, looksJob] in
             Task { await looksJob?.readLibrary() }
             Task {
@@ -169,6 +170,7 @@ struct NocturneServerApp {
             notesRoutes: NotesRoutes(job: notesJob),
             moodRoutes: MoodRoutes(job: moodJob, settings: settingsStore, letterboxd: letterboxd),
             readyAnswers: readyAnswers,
+            lookAt: lookAt,
             eventLoopGroup: eventLoopGroup
         )
 
@@ -245,6 +247,7 @@ let migrationsV2: [any AsyncMigration] = [
     CreateFilmSymbols(),
     CreateFilmCutouts(),
     CreateLooks(),
+    CreatePortraits(),
 ]
 
 func runMigrations(fluent: Fluent, logger: Logger) async throws {
@@ -272,10 +275,11 @@ func createApplication(
     notesRoutes: NotesRoutes,
     moodRoutes: MoodRoutes,
     readyAnswers: ReadyAnswers,
+    lookAt: LookAt,
     eventLoopGroup: EventLoopGroup
-) async throws -> Application<RouterResponder<BasicRequestContext>> {
+) async throws -> Application<RouterResponder<ServerContext>> {
 
-    let router = Router()
+    let router = Router(context: ServerContext.self)
 
     // Add middleware
     router.middlewares.add(LoggingMiddleware())
@@ -291,7 +295,8 @@ func createApplication(
         modelSettingsRoutes: modelSettingsRoutes,
         notesRoutes: notesRoutes,
         moodRoutes: moodRoutes,
-        readyAnswers: readyAnswers
+        readyAnswers: readyAnswers,
+        lookAt: lookAt
     )
     apiRoutes.addRoutes(to: router)
 
@@ -364,7 +369,7 @@ func staticFileResponse(path: String) throws -> Response {
 struct LoggingMiddleware: MiddlewareProtocol {
     typealias Input = Request
     typealias Output = Response
-    typealias Context = BasicRequestContext
+    typealias Context = ServerContext
     
     func handle(_ request: Request, context: Context, next: (Input, Context) async throws -> Output) async throws -> Output {
         let start = DispatchTime.now()
@@ -383,7 +388,7 @@ struct LoggingMiddleware: MiddlewareProtocol {
 struct CORSMiddleware: MiddlewareProtocol {
     typealias Input = Request
     typealias Output = Response
-    typealias Context = BasicRequestContext
+    typealias Context = ServerContext
     
     func handle(_ request: Request, context: Context, next: (Input, Context) async throws -> Output) async throws -> Output {
         if request.method == .options {
@@ -409,7 +414,7 @@ struct CORSMiddleware: MiddlewareProtocol {
 struct JSONErrorMiddleware: MiddlewareProtocol {
     typealias Input = Request
     typealias Output = Response
-    typealias Context = BasicRequestContext
+    typealias Context = ServerContext
     
     func handle(_ request: Request, context: Context, next: (Input, Context) async throws -> Output) async throws -> Output {
         do {

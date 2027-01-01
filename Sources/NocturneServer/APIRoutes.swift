@@ -23,6 +23,7 @@ final class APIRoutes: @unchecked Sendable {
   let notesRoutes: NotesRoutes
   let moodRoutes: MoodRoutes
   let readyAnswers: ReadyAnswers
+  let lookAt: LookAt
   let posterCache: PosterCache?
 
   init(
@@ -34,7 +35,8 @@ final class APIRoutes: @unchecked Sendable {
     modelSettingsRoutes: ModelSettingsRoutes,
     notesRoutes: NotesRoutes,
     moodRoutes: MoodRoutes,
-    readyAnswers: ReadyAnswers
+    readyAnswers: ReadyAnswers,
+    lookAt: LookAt
   ) {
     self.movieService = movieService
     self.config = config
@@ -45,6 +47,7 @@ final class APIRoutes: @unchecked Sendable {
     self.notesRoutes = notesRoutes
     self.moodRoutes = moodRoutes
     self.readyAnswers = readyAnswers
+    self.lookAt = lookAt
     self.posterCache = (try? PosterCache(
       dir: config.posterCacheDir,
       maxBytes: config.posterCacheMaxBytes
@@ -56,7 +59,7 @@ final class APIRoutes: @unchecked Sendable {
 
   private static let version = ProcessInfo.processInfo.environment["NOCTURNE_VERSION"] ?? "dev"
 
-  func addRoutes(to router: Router<BasicRequestContext>) {
+  func addRoutes(to router: Router<ServerContext>) {
     // Health check
     router.get("/health") { _, _ in Response(status: .ok) }
     // Version endpoint
@@ -82,7 +85,7 @@ final class APIRoutes: @unchecked Sendable {
 
   // MARK: - Movie Routes (posters)
 
-  private func addMovieRoutes(to router: RouterGroup<BasicRequestContext>) {
+  private func addMovieRoutes(to router: RouterGroup<ServerContext>) {
     let movies = router.group("movies")
 
     // Poster proxy: fetches from Jellyfin on cache miss, serves from disk on hit.
@@ -134,7 +137,7 @@ final class APIRoutes: @unchecked Sendable {
 
   // MARK: - Sync Routes
 
-  private func addSyncRoutes(to router: RouterGroup<BasicRequestContext>) {
+  private func addSyncRoutes(to router: RouterGroup<ServerContext>) {
     let sync = router.group("sync")
 
     sync.post("jellyfin") { request, context in
@@ -161,7 +164,7 @@ final class APIRoutes: @unchecked Sendable {
 
   // MARK: - Jellyfin Discovery (UDP broadcast on :7359)
 
-  private func addJellyfinDiscoveryRoutes(to router: RouterGroup<BasicRequestContext>) {
+  private func addJellyfinDiscoveryRoutes(to router: RouterGroup<ServerContext>) {
     let jellyfin = router.group("jellyfin")
     struct DiscoveryResponse: Codable { let servers: [JellyfinDiscovery.Server] }
 
@@ -178,7 +181,7 @@ final class APIRoutes: @unchecked Sendable {
   }
 
   // MARK: - Clients Routes (ID-only surface for mobile/desktop clients)
-  private func addClientRoutes(to router: RouterGroup<BasicRequestContext>) {
+  private func addClientRoutes(to router: RouterGroup<ServerContext>) {
     let clients = router.group("clients")
 
     clients.get("ping") { request, context in
@@ -215,6 +218,25 @@ final class APIRoutes: @unchecked Sendable {
     clients.get("lines/:id") { request, context in
       try await ClientPictures.line(
         try context.parameters.require("id"), tag: request.uri.queryParameters["tag"].map { String($0) }, on: self.movieService.fluent.db())
+    }
+
+    // Who is in a film and when, who is in the picture on somebody's screen, and small pictures to move through a film with.
+    let files = config.filmFiles
+    clients.get("people/:id") { request, context in
+      try await ClientPictures.people(
+        try context.parameters.require("id"), tag: request.uri.queryParameters["tag"].map { String($0) }, on: self.movieService.fluent.db())
+    }
+    clients.post("people/:id/look") { request, context in
+      try await self.lookAt.response(try context.parameters.require("id"), request, from: context.remoteAddress?.ipAddress, stopReading: context.stopReading)
+    }
+    clients.get("strips/:id") { request, context in
+      try await ClientPictures.strip(
+        try context.parameters.require("id"), tag: request.uri.queryParameters["tag"].map { String($0) }, files: files, on: self.movieService.fluent.db())
+    }
+    clients.get("strips/:id/:sheet") { request, context in
+      try await ClientPictures.strip(
+        try context.parameters.require("id"), tag: request.uri.queryParameters["tag"].map { String($0) }, sheet: Int(try context.parameters.require("sheet")) ?? -1,
+        files: files, on: self.movieService.fluent.db())
     }
 
     clients.get("moods/:slug/movies") { _, context in
@@ -284,7 +306,7 @@ final class APIRoutes: @unchecked Sendable {
   }
 
   // MARK: - Admin Routes
-  private func addAdminRoutes(to router: RouterGroup<BasicRequestContext>) {
+  private func addAdminRoutes(to router: RouterGroup<ServerContext>) {
     let admin = router.group("admin")
 
     // GET /admin/lan-address — best-effort LAN-routable URL the mobile app
@@ -397,7 +419,7 @@ final class APIRoutes: @unchecked Sendable {
   }
 
   // MARK: - Settings Routes (BYOK)
-  private func addSettingsRoutes(to router: RouterGroup<BasicRequestContext>) {
+  private func addSettingsRoutes(to router: RouterGroup<ServerContext>) {
     let settings = router.group("settings")
 
     struct KeysPayload: Codable {
@@ -527,7 +549,7 @@ final class APIRoutes: @unchecked Sendable {
 
   // MARK: - Onboarding status (first-run detection)
 
-  private func addOnboardingRoutes(to router: RouterGroup<BasicRequestContext>) {
+  private func addOnboardingRoutes(to router: RouterGroup<ServerContext>) {
     let onboarding = router.group("onboarding")
     struct OnboardingStatusResponse: Codable {
       let configured: Bool

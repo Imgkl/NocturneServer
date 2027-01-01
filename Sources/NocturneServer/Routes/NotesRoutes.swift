@@ -30,7 +30,7 @@ struct NotesRoutes: Sendable {
     }
     struct Notes: Codable { let items: [Note] }
 
-    func addRoutes(to api: RouterGroup<BasicRequestContext>) {
+    func addRoutes(to api: RouterGroup<ServerContext>) {
         let group = api.group("admin").group("notes")
 
         group.post("run") { request, context in

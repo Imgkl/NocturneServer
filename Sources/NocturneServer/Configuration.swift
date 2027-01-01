@@ -28,6 +28,11 @@ final class NocturneConfiguration: @unchecked Sendable {
     /// Where the looker is, the container that looks at pictures and films (`looker/`). Without it nothing is looked at.
     var lookerUrl: String? = nil
 
+    /// When whole films are gone through, for who is in them and for their small pictures: "off", "night" or ids.
+    var learning = Learning.off
+    /// Where that is kept, next to the database.
+    var filmFiles: FilmFiles { FilmFiles(folder: URL(fileURLWithPath: (databasePath as NSString).deletingLastPathComponent)) }
+
     // Jellyfin auto-discovery (UDP broadcast on :7359)
     var jellyfinDiscoveryTimeoutMs: Int = 2000
 
@@ -44,6 +49,7 @@ final class NocturneConfiguration: @unchecked Sendable {
         if let url = ProcessInfo.processInfo.environment["NOCTURNE_LOOKER_URL"], !url.isEmpty {
             self.lookerUrl = url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         }
+        self.learning = Learning(ProcessInfo.processInfo.environment["NOCTURNE_LEARN"])
         if let override = ProcessInfo.processInfo.environment["NOCTURNE_POSTER_CACHE_DIR"], !override.isEmpty {
             self.posterCacheDir = override
         }
