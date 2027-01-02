@@ -171,6 +171,7 @@ struct NocturneServerApp {
             moodRoutes: MoodRoutes(job: moodJob, settings: settingsStore, letterboxd: letterboxd),
             readyAnswers: readyAnswers,
             lookAt: lookAt,
+            looksJob: looksJob,
             eventLoopGroup: eventLoopGroup
         )
 
@@ -248,6 +249,7 @@ let migrationsV2: [any AsyncMigration] = [
     CreateFilmCutouts(),
     CreateLooks(),
     CreatePortraits(),
+    ForgetBlackBars(),
 ]
 
 func runMigrations(fluent: Fluent, logger: Logger) async throws {
@@ -276,6 +278,7 @@ func createApplication(
     moodRoutes: MoodRoutes,
     readyAnswers: ReadyAnswers,
     lookAt: LookAt,
+    looksJob: LooksJob?,
     eventLoopGroup: EventLoopGroup
 ) async throws -> Application<RouterResponder<ServerContext>> {
 
@@ -296,7 +299,8 @@ func createApplication(
         notesRoutes: notesRoutes,
         moodRoutes: moodRoutes,
         readyAnswers: readyAnswers,
-        lookAt: lookAt
+        lookAt: lookAt,
+        looksJob: looksJob
     )
     apiRoutes.addRoutes(to: router)
 

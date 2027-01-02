@@ -24,9 +24,9 @@ use its tag instead of `latest`; [CHANGELOG.md](CHANGELOG.md) lists them.
 ### The looker
 
 A second container can look at every picture and every film once, so that apps don't have to: the colours of a poster
-and where it has room, where to cut a wide picture, the part of a logo with something on it, a film's colours from
-beginning to end, and where its black bars are. Apps read that from `GET /api/v1/clients/pictures`. Without this
-container the answer is empty and everything else works as before.
+and where it has room, where to cut a wide picture, the part of a logo with something on it, and a film's colours from
+beginning to end. Apps read that from `GET /api/v1/clients/pictures`. Without this container the answer is empty and
+everything else works as before.
 
 It has no keys and needs no internet, so it gets a network of its own with the server and nobody else. It has to see
 the films at **the same paths as Jellyfin does**, and may only read them:
@@ -55,9 +55,9 @@ networks:
     internal: true
 ```
 
-With `NOCTURNE_LEARN=night` on the server it also goes through whole films, from one to seven at night, and right away
-for a film that has just come. It learns who is on the screen, by comparing faces with the cast's pictures in Jellyfin,
-and makes small pictures to move through a film with. Then an app can ask
+With `NOCTURNE_LEARN=on` on the server it also goes through whole films, at any hour, whenever nobody is watching, and
+first through what has just come. It learns who is on the screen, by comparing faces with the cast's pictures in
+Jellyfin, and makes small pictures to move through a film with. Then an app can ask
 
 - `GET /api/v1/clients/people/{id}?tag=…`: the cast, and when each of them can be seen,
 - `POST /api/v1/clients/people/{id}/look?tag=…&at=…` with the picture on its screen: who is in it, and where,
@@ -66,12 +66,14 @@ and makes small pictures to move through a film with. Then an app can ask
 The tags are in `clients/pictures`. All of this stays at home: nothing is asked or sent outside, a picture an app sends
 is looked at in memory and then gone, and only apps in the same network get an answer, for a film that is open in
 Jellyfin. Of the faces in a film only numbers are kept, next to the database, and they go when the film goes. On a
-Raspberry Pi 5 a film takes three to five minutes and 4 MB. Instead of `night` there can be Jellyfin ids with commas
-between them: only these, at any hour.
+Raspberry Pi 5 a film takes three to five minutes and 4 MB. Instead of `on` there can be Jellyfin ids with commas
+between them: only these.
 
-It does one thing at a time at the lowest priority, begins nothing while somebody watches something in Jellyfin, and
-stops within a few seconds when somebody starts. On a Raspberry Pi 5 a film takes about half a minute, one with black
-bars a few minutes.
+It does one thing at a time at the lowest priority. While something plays in Jellyfin, on any device, or is paused, or
+Jellyfin doesn't answer, it begins nothing, and it stops within a few seconds when somebody presses play. Most apps say
+nothing while a film is paused, and Jellyfin forgets such a film after some minutes. Here it still counts as paused until
+it is closed, for three hours at most. What is being done, why it waits and how much is ready is in the settings, and at
+`GET /api/v1/admin/looks/status`.
 
 ## Develop
 

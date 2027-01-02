@@ -16,16 +16,16 @@ private let film = String(repeating: "f", count: 32)
 
 /// A Jellyfin whose cast, files and viewers a test can change at any moment.
 private final class CastJellyfin: LooksSource, @unchecked Sendable {
-    var items: [String: Seen] = [:], casts: [String: [CastMember]] = [:], open: Set<String>? = []
+    var items: [String: Seen] = [:], casts: [String: [CastMember]] = [:], open: Set<String>? = [], paused: Set<String> = [], until: Date?
     var portraits: [String] = [], castsAsked = 0, sessionsAsked = 0, begunOnes: Set<String>? = []
     var onPortrait: () -> Void = {}
 
     func seen(only id: String?) async throws -> [String: Seen] { items.filter { id == nil || $0.key == id } }
     func picture(_ part: Look.Part, of id: String) async throws -> Data { Data() }
-    func playing() async throws -> Set<String> {
+    func opened() async throws -> Opened {
         sessionsAsked += 1
         guard let open else { throw LookerError.cannot("Jellyfin is away") }
-        return open
+        return Opened(playing: open, paused: paused, until: until)
     }
     func begun() async throws -> Set<String> {
         guard let begunOnes else { throw LookerError.cannot("Jellyfin doesn't know") }
@@ -44,7 +44,7 @@ private final class CastJellyfin: LooksSource, @unchecked Sendable {
 
 /// Finds Ann in every film and never a face in Bob's picture.
 private final class CastLooker: Looker, @unchecked Sendable {
-    var asked: [String] = [], areas: [[Double]?] = [], cast: [Findings.Face] = [], faces = Data("faces".utf8), onKeys: () -> Void = {}, takes = Duration.zero, fails: (any Error)?
+    var asked: [String] = [], cast: [Findings.Face] = [], faces = Data("faces".utf8), onKeys: () -> Void = {}, hasStrip = true, takes = Duration.zero, fails: (any Error)?
     var sheets = [Data("RIFF 0".utf8), Data("RIFF 1".utf8)], times = (0..<31).map { Double($0) * 10 }
     var seen: [[Double]] = [[1, 2.5], [20, 30]]
     var found = Findings.InPicture(people: [.init(id: "a1", box: [0.1, 0.2, 0.3, 0.4])], unnamed: 2), looks = 0, looksTake = Duration.zero
@@ -53,14 +53,14 @@ private final class CastLooker: Looker, @unchecked Sendable {
     func pictures(_ want: [Look.Part], _ pictures: [Look.Part: Data], shape: Double, middle: Double?) async throws -> Findings.Pictures { throw LookerError.cannot("") }
     func film(_ file: Seen.File) async throws -> Findings.Film {
         asked.append("film \(file.source)")
-        return .init(line: nil, area: [0, 0.1, 1, 0.8])
+        return .init(line: Data(repeating: 7, count: 768))
     }
-    func keys(_ file: Seen.File, area: [Double]?) async throws -> Findings.Keys {
+    func keys(_ file: Seen.File) async throws -> Findings.Keys {
         asked.append("keys \(file.source)")
-        areas.append(area)
         onKeys()
         try await Task.sleep(for: takes)
         if let fails { throw fails }
+        guard hasStrip else { return .init(faces: faces, strip: nil, sheets: []) }
         return .init(faces: faces, strip: .init(width: 480, height: 270, across: 5, down: 6, times: times), sheets: sheets)
     }
     func people(faces: Data, cast: [Findings.Face]) async throws -> Findings.People {
@@ -124,9 +124,9 @@ private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSinc
     @Test func aFilmGetsItsPeopleAndItsSheets() async throws {
         try await with { it in
             await finish(it.job)
-            #expect(it.looker.asked == ["film x", "keys x", "people"] && it.looker.areas == [[0, 0.1, 1, 0.8]])
+            #expect(it.looker.asked == ["film x", "keys x", "people"])
             let now = try #require(try await sent(it.fluent)), db = it.fluent.db()
-            #expect(now.area == [0, 0.1, 1, 0.8] && now.line == nil && now.size == 10)
+            #expect(now.line?.count == 16 && now.size == 10)
 
             let people = try await ClientPictures.people(film, tag: now.people, on: db), bytes = try await body(people)
             #expect(people.headers[.cacheControl] == "public, max-age=31536000, immutable" && ClientPictures.tag(bytes) == now.people)
@@ -165,16 +165,20 @@ private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSinc
                 #expect(now?.people == nil && now?.strip == nil)
             }
         }
-        #expect(Learning(nil) == .off && Learning(" Off ") == .off && Learning("night") == .night && Learning("AB-cd, ef") == .only(["abcd", "ef"]))
+        #expect(Learning(nil) == .off && Learning(" Off ") == .off && Learning("on") == .on && Learning("night") == .on && Learning("AB-cd, ef") == .only(["abcd", "ef"]))
     }
 
-    @Test func oldFilmsWaitForTheNightAndNewOnesDont() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 5 * 3600)!
-        func at(_ hour: Int) -> Date { calendar.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: hour, minute: 30))! }
-        let old = file("old"), new = file("new", added: "2027-01-08T21:31:58.1234567Z"), show = Seen(kind: .series, poster: nil, backdrop: nil, logo: nil, file: nil, added: "")
-        #expect([0, 1, 6, 7, 20].map { Learning.night.allows("x", old, at: at($0), calendar: calendar) } == [false, true, true, false, false])
-        #expect(Learning.night.allows("x", new, at: at(20), calendar: calendar) && !Learning.night.allows("x", show, at: at(2), calendar: calendar))
+    @Test func everyFilmAndEpisodeIsLearnedAtAnyHour() async throws {
+        let show = Seen(kind: .series, poster: nil, backdrop: nil, logo: nil, file: nil, added: ""), announced = Seen(kind: .episode, poster: nil, backdrop: nil, logo: nil, file: nil, added: "")
+        #expect([file("x"), show, announced].map { Learning.on.allows("x", $0) } == [true, false, false])
+        // Every three hours of a day, for a film that came long ago.
+        for hour in stride(from: 0, to: 24, by: 3) {
+            try await with(.on) { it in
+                it.clock.now += Double(hour) * 3600
+                await finish(it.job)
+                #expect(it.looker.asked == ["film x", "keys x", "people"])
+            }
+        }
     }
 
     @Test func whatIsNewComesFirstThenWhatWasBegunThenFilmsThenEpisodes() async throws {
@@ -199,7 +203,7 @@ private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSinc
             let first = try await sent(it.fluent)
             #expect(it.jellyfin.portraits == ["a1", "b2"])
             (it.looker.asked, it.jellyfin.portraits) = ([], [])
-            // Somebody gets another picture and another place. Jellyfin doesn't say so, the night finds out.
+            // Somebody gets another picture and another place. Jellyfin doesn't say so, it is found out within a day.
             let other = CastMember(id: "b2", name: bob.name, part: "The Cook", portrait: "p-bob-2")
             it.jellyfin.casts = [film: [other, ann]]
             await finish(it.job)
@@ -283,17 +287,121 @@ private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSinc
         }
     }
 
-    @Test func aPassStopsWhenSomebodyBeginsToWatch() async throws {
-        try await with { it in
-            it.looker.takes = .seconds(30)
-            it.looker.onKeys = { it.jellyfin.open = ["something"] }
-            while it.looker.asked.last != "keys x" && it.looker.asked.last != "stop" { _ = await it.job.step() }
-            #expect(it.looker.asked == ["film x", "keys x", "stop"])
-            let row = try await Look.find("\(film) keys", on: it.fluent.db())
-            #expect(row == nil)
-            (it.looker.takes, it.looker.onKeys, it.jellyfin.open) = (.zero, {}, [])
+    /// Somebody plays, somebody pauses, and Jellyfin doesn't answer any more: each time the pass stops, and goes on afterwards.
+    @Test func aPassStopsWhenSomebodyWatchesOrPausesOrNobodyKnows() async throws {
+        for (why, change) in [
+            (.playing, { $0.open = ["something"] }), (.paused, { $0.paused = ["something"] }), (.jellyfin, { $0.open = nil }),
+        ] as [(Doing.Why, (CastJellyfin) -> Void)] {
+            try await with { it in
+                it.looker.takes = .seconds(30)
+                it.looker.onKeys = { change(it.jellyfin) }
+                while it.looker.asked.last != "keys x" && it.looker.asked.last != "stop" { _ = await it.job.step() }
+                #expect(it.looker.asked == ["film x", "keys x", "stop"])
+                let row = try await Look.find("\(film) keys", on: it.fluent.db())
+                #expect(row == nil)
+                (it.looker.takes, it.looker.onKeys) = (.zero, {})
+                for _ in 0..<3 {
+                    #expect(await it.job.step() == .waiting)
+                    it.clock.now += 20
+                }
+                #expect(it.looker.asked.count == 3)
+                let doing = await it.job.doing
+                #expect(doing.state == .waiting && doing.why == why && doing.work == nil && it.clock.now.timeIntervalSince(doing.since) == 60)
+                (it.jellyfin.open, it.jellyfin.paused) = ([], [])
+                await finish(it.job)
+                do { let now = try await sent(it.fluent); #expect(now?.people != nil) }
+                #expect(await it.job.doing.state == .idle)
+            }
+        }
+    }
+
+    // MARK: - Saying what it does
+
+    private func session(_ id: String = "one", _ film: String? = nil, isPaused: Bool = false, active: String = "06:20:00.5", heard: String = "06:20:00.5", paused: String? = "06:20:00.4") -> String {
+        func at(_ time: String?) -> String { time.map { "\"2027-01-02T\($0)Z\"" } ?? "null" }
+        return """
+            {"Id":"\(id)",\(film.map { #""NowPlayingItem":{"Id":"\#($0)","Name":"Example"},"# } ?? "")"PlayState":{"IsPaused":\(isPaused),"CanSeek":false},
+            "LastActivityDate":\(at(active)),"LastPlaybackCheckIn":\(at(heard)),"LastPausedDate":\(at(paused)),"Client":"Example"}
+            """
+    }
+
+    @Test func aPausedFilmIsRememberedWhenJellyfinForgetsIt() async throws {
+        let pauses = Pauses(), start = try Date("2027-01-02T06:20:00Z", strategy: .iso8601)
+        func opened(_ sessions: [String], after minutes: Double = 0) async throws -> Opened {
+            await pauses.opened(try JSONDecoder().decode([Pauses.Session].self, from: Data("[\(sessions.joined(separator: ","))]".utf8)), at: start + minutes * 60)
+        }
+        let until = start + Pauses.longest
+        #expect(try await opened([]) == Opened())
+        #expect(try await opened([session("one", "AB-cd", paused: nil), session("two", "ef", isPaused: true)]) == Opened(playing: ["abcd"], paused: ["ef"]))
+        // Said once that it is paused, then nothing. After five minutes Jellyfin has no film there any more.
+        #expect(try await opened([session("one", "AB-cd", isPaused: true)]) == Opened(paused: ["abcd"]))
+        #expect(try await opened([session()], after: 8) == Opened(paused: ["abcd"], until: until))
+        #expect(try await opened([session()], after: 179) == Opened(paused: ["abcd"], until: until))
+        #expect(try await opened([session()], after: 181) == Opened())
+        // Another one that still says something: then there is no end to it.
+        #expect(try await opened([session("one"), session("two", "ef", isPaused: true)], after: 9).until == nil)
+        // A server that started meanwhile doesn't know which film it was, but that there is one.
+        #expect(try await opened([session("three")], after: 9) == Opened(paused: [""], until: until))
+        // Whoever goes on or leaves says so.
+        #expect(try await opened([session("one", "AB-cd", active: "06:40:00", heard: "06:40:00", paused: nil)], after: 20) == Opened(playing: ["abcd"]))
+        #expect(try await opened([session("one", active: "06:20:00.51")], after: 20) == Opened())
+        // An app that went away while it played, and one that never played anything.
+        #expect(try await opened([session("one", paused: nil)], after: 20) == Opened())
+        #expect(try await opened([#"{"Id":"x","LastActivityDate":"2027-01-02T06:20:00Z","LastPlaybackCheckIn":"0001-01-01T00:00:00"}"#]) == Opened())
+        // The digits after the second are as many as there are.
+        #expect(try await opened([session("one", active: "06:20:00.338", heard: "06:20:00.3380001")], after: 8).paused.count == 1)
+        #expect(try await opened([session("one", active: "06:20:00.3380001", heard: "06:20:00.338")], after: 8).paused.isEmpty)
+    }
+
+    @Test func theJobSaysWhatItDoesAndHowMuchIsReady() async throws {
+        try await with(.on) { it in
+            it.jellyfin.items = [
+                film: file("x"), "second": file("second", added: "2019-01-01T00:00:00.0000000Z"), "episode": file("episode", kind: .episode),
+                "soon": Seen(kind: .episode, poster: nil, backdrop: nil, logo: nil, file: nil, added: ""), "show": Seen(kind: .series, poster: nil, backdrop: nil, logo: nil, file: nil, added: ""),
+            ]
+            await it.job.readLibrary()
+            var status = try await it.job.status()
+            #expect(status.doing?.state == .starting && status.isLearning)
+            #expect(status.films == LooksCount(total: 2, people: .init(inLine: 2), previews: .init(inLine: 2)) && status.episodes == LooksCount(total: 1, people: .init(inLine: 1), previews: .init(inLine: 1)))
+
+            // In the middle of the first film.
+            let inside = AsyncStream<Void>.makeStream()
+            it.looker.takes = .milliseconds(300)
+            it.looker.onKeys = { inside.continuation.yield() }
+            let working = Task { while it.looker.asked.last != "people" { _ = await it.job.step() } }
+            for await _ in inside.stream { break }
+            status = try await it.job.status()
+            #expect(status.doing?.state == .working && status.doing?.work == .init(id: film, kind: .movie, part: .previews) && status.doing?.why == nil)
+            await working.value
+            (it.looker.takes, it.looker.onKeys) = (.zero, {})
+            status = try await it.job.status()
+            #expect(status.films == LooksCount(total: 2, people: .init(ready: 1, inLine: 1), previews: .init(ready: 1, inLine: 1)) && status.episodes.previews.ready == 0)
+
+            // One that can't be read, and then one without small pictures.
+            it.looker.fails = LookerError.cannot("broken")
+            while it.looker.asked.last != "keys second" { _ = await it.job.step() }
+            status = try await it.job.status()
+            #expect(status.films == LooksCount(total: 2, people: .init(ready: 1, later: 1), previews: .init(ready: 1, later: 1)))
+            it.looker.fails = nil
+            it.looker.hasStrip = false
             await finish(it.job)
-            do { let now = try await sent(it.fluent); #expect(now?.people != nil) }
+            status = try await it.job.status()
+            #expect(status.doing?.state == .idle && status.episodes == LooksCount(total: 1, people: .init(ready: 1), previews: .init(none: 1)))
+            #expect(status.films.previews == .init(ready: 1, later: 1))
+            // An hour later it is in line again.
+            it.clock.now += 2 * 3600
+            status = try await it.job.status()
+            #expect(status.films.previews == .init(ready: 1, inLine: 1))
+            await it.job.readLibrary()
+            #expect(await it.job.doing.state == .starting)
+            let text = String(decoding: try status.toJSON(), as: UTF8.self)
+            #expect(text.contains("\"inLine\"") && text.contains("\"isLearning\""))
+        }
+        // Whoever doesn't want it has nothing in line.
+        try await with(.off) { it in
+            await finish(it.job)
+            let status = try await it.job.status()
+            #expect(!status.isLearning && status.films == LooksCount(total: 1) && status.doing?.state == .idle)
         }
     }
 
@@ -397,9 +505,11 @@ private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSinc
             for tag in [nil, "0000000000000000"] { do { let answer = try await ask(look, tag, from: "10.0.0.1"); #expect(answer.status == 404) } }
             it.jellyfin.open = ["another"]
             do { let answer = try await ask(look, tag, from: "10.0.0.2"); #expect(answer.status == 403) }
+            (it.jellyfin.open, it.jellyfin.paused) = (["another"], [film])
+            do { let answer = try await ask(look, tag, from: "10.0.0.4"); #expect(answer.status == 200) }
             it.jellyfin.open = nil
-            do { let answer = try await ask(look, tag, from: "10.0.0.3"); #expect(answer.status == 503) }
-            #expect(it.looker.looks == 0)
+            do { let answer = try await ask(LookAt(fluent: it.fluent, source: { it.jellyfin }, looker: it.looker), tag, from: "10.0.0.3"); #expect(answer.status == 503) }
+            #expect(it.looker.looks == 1)
         }
     }
 

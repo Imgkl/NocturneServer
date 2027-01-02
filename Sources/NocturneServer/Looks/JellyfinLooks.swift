@@ -6,8 +6,8 @@ protocol LooksSource: Sendable {
     /// Every film, show, season and episode, or only this one.
     func seen(only id: String?) async throws -> [String: Seen]
     func picture(_ part: Look.Part, of id: String) async throws -> Data
-    /// What is open anywhere, playing or paused. Throws when it can't be found out.
-    func playing() async throws -> Set<String>
+    /// What is open anywhere. Throws when it can't be found out.
+    func opened() async throws -> Opened
     /// Films and episodes that were begun and not finished.
     func begun() async throws -> Set<String>
     /// Who plays in every film and every episode, or only in these.
@@ -16,8 +16,66 @@ protocol LooksSource: Sendable {
     func portrait(of person: String) async throws -> Data?
 }
 
-extension LooksSource {
-    func isAnybodyWatching() async throws -> Bool { try await !playing().isEmpty }
+/// What is open on any Jellyfin client.
+struct Opened: Equatable, Sendable {
+    var playing: Set<String> = [], paused: Set<String> = []
+    /// When only films are left that were paused and not heard of since: how long they still count.
+    var until: Date?
+
+    var all: Set<String> { playing.union(paused) }
+}
+
+/// Remembers a paused film for longer than Jellyfin does.
+///
+/// Most apps say once that a film is paused, and then nothing until it goes on. After five to ten minutes of that, Jellyfin
+/// takes the film for finished and no longer says what it was. It does still say when it was paused, and that nothing was heard
+/// since: whoever leaves a film says so.
+actor Pauses {
+    /// An app that was closed without a word must not hold everything up for ever.
+    static let longest: TimeInterval = 3 * 3600
+
+    struct Session: Decodable {
+        struct Playing: Decodable { let Id: String? }
+        struct State: Decodable { let IsPaused: Bool? }
+        let Id: String?
+        let NowPlayingItem: Playing?
+        let PlayState: State?
+        let LastActivityDate: String?
+        let LastPlaybackCheckIn: String?
+        let LastPausedDate: String?
+
+        /// Until when a film that Jellyfin forgot counts as paused. Nil: there is none.
+        func isPaused(at now: Date) -> Date? {
+            // Without the Z at the end these sort by themselves, however many digits they have.
+            guard NowPlayingItem == nil, LastPausedDate != nil, let active = LastActivityDate, let heard = LastPlaybackCheckIn, active.dropLast() <= heard.dropLast(),
+                let until = (try? Date(heard.prefix(19) + "Z", strategy: .iso8601))?.addingTimeInterval(Pauses.longest), now < until
+            else { return nil }
+            return until
+        }
+    }
+
+    /// What each client had open when that was last known.
+    private var films: [String: String] = [:]
+
+    func opened(_ sessions: [Session], at now: Date = Date()) -> Opened {
+        var opened = Opened(), still: [String: String] = [:], isSure = false
+        for session in sessions {
+            let client = session.Id ?? ""
+            if let item = session.NowPlayingItem {
+                let film = jellyfinId(item.Id ?? "")
+                still[client] = film
+                if session.PlayState?.IsPaused == true { opened.paused.insert(film) } else { opened.playing.insert(film) }
+                isSure = true
+            } else if let until = session.isPaused(at: now) {
+                still[client] = films[client]
+                opened.paused.insert(films[client] ?? "")
+                opened.until = max(until, opened.until ?? until)
+            }
+        }
+        if isSure { opened.until = nil }
+        films = still
+        return opened
+    }
 }
 
 extension JellyfinService: LooksSource {
@@ -38,10 +96,8 @@ extension JellyfinService: LooksSource {
         return try await get("Items/\(id)/Images/\(name)", within: 60, upTo: 64)
     }
 
-    func playing() async throws -> Set<String> {
-        struct Session: Decodable { struct Playing: Decodable { let Id: String? }; let NowPlayingItem: Playing? }
-        let sessions = try JSONDecoder().decode([Session].self, from: try await get("Sessions", within: 5, upTo: 16))
-        return Set(sessions.compactMap { $0.NowPlayingItem.map { jellyfinId($0.Id ?? "") } })
+    func opened() async throws -> Opened {
+        await pauses.opened(try JSONDecoder().decode([Pauses.Session].self, from: try await get("Sessions", within: 5, upTo: 16)))
     }
 
     func begun() async throws -> Set<String> {

@@ -28,7 +28,7 @@ final class NocturneConfiguration: @unchecked Sendable {
     /// Where the looker is, the container that looks at pictures and films (`looker/`). Without it nothing is looked at.
     var lookerUrl: String? = nil
 
-    /// When whole films are gone through, for who is in them and for their small pictures: "off", "night" or ids.
+    /// Whether whole films are gone through, for who is in them and for their small pictures: "off", "on" or ids.
     var learning = Learning.off
     /// Where that is kept, next to the database.
     var filmFiles: FilmFiles { FilmFiles(folder: URL(fileURLWithPath: (databasePath as NSString).deletingLastPathComponent)) }

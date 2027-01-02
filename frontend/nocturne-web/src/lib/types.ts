@@ -124,6 +124,22 @@ export type CoverageStatus = {
   error?: string;
 };
 
+// How far going through the films is. `later` failed and is tried again, `none` can't have any.
+type LooksPart = { ready: number; inLine: number; later: number; none: number };
+export type LooksCount = { total: number; people: LooksPart; previews: LooksPart };
+export type LooksStatus = {
+  doing?: {
+    state: 'starting' | 'working' | 'waiting' | 'idle';
+    work?: { id?: string; kind?: 'Movie' | 'Series' | 'Season' | 'Episode'; part: 'pictures' | 'film' | 'previews' | 'people' | 'casts' };
+    why?: 'playing' | 'paused' | 'jellyfin' | 'looker' | 'busy' | 'trouble';
+    until?: string;
+    since: string;
+  };
+  isLearning: boolean;
+  films: LooksCount;
+  episodes: LooksCount;
+};
+
 export type SyncStatus = {
   isRunning: boolean;
   lastSyncAt?: string;

@@ -1,6 +1,6 @@
 """One pass over a film: the faces in its key pictures, and small pictures of it, 30 on a sheet.
 
-Reads {"path", "size": bytes, "seconds", "area": part without black bars or null}, writes
+Reads {"path", "size": bytes, "seconds"}, writes
 {"faces": people.Faces, packed, "strip": {width, height, across, down, times}, "sheets": [WebP]}. Bytes are base64."""
 import base64, heapq, io, json, queue, subprocess, sys, threading
 import cv2
@@ -76,16 +76,12 @@ def even(value):
     return max(2, round(value / 2) * 2)
 
 
-def look(path, seconds, area):
+def look(path, seconds):
     index, hdr = film_look.stream(path)
     film = film_file.about(path, index)
     if film["vision"] == 5:
         sys.exit("Dolby Vision without a picture in ordinary colours")
-    left, top = round(area[0] * film["width"] / 2) * 2, round(area[1] * film["height"] / 2) * 2
-    width = even((area[0] + area[2]) * film["width"] - left)
-    height = even((area[1] + area[3]) * film["height"] - top)
-    high = even(people.WIDE * height / (width * film["wide"]))
-    low = even(SMALL * film["height"] / (film["width"] * film["wide"]))
+    high, low = (even(wide * film["height"] / (film["width"] * film["wide"])) for wide in (people.WIDE, SMALL))
 
     def sized(across, down):
         if hdr:      # the same steps as for the colours of a film, and as in the app's player
@@ -94,7 +90,7 @@ def look(path, seconds, area):
         guess = ":in_color_matrix=bt709" if film["colours"] in (None, "unknown") and film["width"] >= 1280 else ""
         return f"scale={across}:{down}:flags=area{guess},format=bgr24"
 
-    graph = (f"split[a][b];[a]crop={width}:{height}:{left}:{top},{sized(people.WIDE, high)}[large];"
+    graph = (f"split[a][b];[a]{sized(people.WIDE, high)}[large];"
              f"[b]{sized(SMALL, low)},pad={people.WIDE}:{low}[small];[large][small]vstack,showinfo=checksum=0")
     ffmpeg = subprocess.Popen(
         ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "info", "-noautorotate", "-threads", "2",
@@ -123,8 +119,7 @@ def look(path, seconds, area):
     if ffmpeg.wait() or not times or max(times) < seconds * 0.95 - 60:
         sys.exit("not all of it could be read")
     times, rows, lines = in_order(times, np.concatenate(rows), np.concatenate(lines))
-    part = np.array([left / film["width"], top / film["height"], width / film["width"], height / film["height"]])
-    faces = people.Faces(times=times, end=np.float64(seconds), rows=rows, numbers=lines.astype(np.float16), area=part, high=np.int64(high))
+    faces = people.Faces(times=times, end=np.float64(seconds), rows=rows, numbers=lines.astype(np.float16), high=np.int64(high))
     return faces, strip.finish(), strip.sheets
 
 
@@ -132,6 +127,6 @@ if __name__ == "__main__":
     cv2.setNumThreads(2)
     asked = json.load(sys.stdin)
     with film_file.Same(asked["path"], asked["size"]):
-        faces, strip, sheets = look(asked["path"], asked["seconds"], asked.get("area") or [0, 0, 1, 1])
+        faces, strip, sheets = look(asked["path"], asked["seconds"])
     print(json.dumps({"faces": base64.b64encode(faces.pack()).decode(), "strip": strip,
                       "sheets": [base64.b64encode(sheet).decode() for sheet in sheets]}))

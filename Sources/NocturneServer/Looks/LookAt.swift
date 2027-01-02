@@ -84,8 +84,8 @@ struct LookAt: Sendable {
 
     private func isOpen(_ id: String) async throws -> Bool {
         if await limits.wasOpen(id) { return true }
-        guard let playing = try? await source().playing() else { throw No(status: .serviceUnavailable, why: "Jellyfin doesn't answer", again: 5) }
-        guard playing.contains(id) else { return false }
+        guard let opened = try? await source().opened() else { throw No(status: .serviceUnavailable, why: "Jellyfin doesn't answer", again: 5) }
+        guard opened.all.contains(id) else { return false }
         await limits.isOpen(id)
         return true
     }

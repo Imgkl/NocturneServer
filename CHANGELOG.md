@@ -6,6 +6,23 @@ code, publishes the image and writes the GitHub release from the entry here.
 Images: `ghcr.io/imgkl/nocturneserver:<version>`, or `:latest`, for amd64 and arm64.
 The looker is `:<version>-looker`, or `:latest-looker`.
 
+## v2027.01.1 — 2027-01-02
+
+- **Films are gone through at any hour, whenever nobody is watching.** Not only from one
+  to seven at night any more. The setting is `NOCTURNE_LEARN=on` now; `night` means the
+  same. What has just come is still first in line.
+- It also waits while a film is only paused, on any device. Jellyfin itself forgets a
+  paused film when an app says nothing for some minutes. The server remembers it until
+  it is closed, for three hours at most, so "who is in this picture" keeps working in a
+  long pause, too.
+- **The settings show what is going on**: which film it is at, or why it waits, and for
+  how many films and episodes the faces and the small pictures are ready. The same is at
+  `GET /api/v1/admin/looks/status`.
+- **Black bars are no longer looked for.** `film` in `GET /api/v1/clients/pictures` has no
+  `area` any more, and what was found is deleted. Faces are looked for in the whole
+  picture. The colours, people and small pictures that are there stay as they are, and
+  nothing has to be done again.
+
 ## v2027.01.0 — 2027-01-01
 
 - **Who is that?** With `NOCTURNE_LEARN=night` the looker also goes through whole

@@ -9,6 +9,7 @@ import { ApiKeyForm } from '../components/ApiKeyForm';
 import { Blank } from '../components/Loading';
 import { JellyfinConnectForm } from '../components/JellyfinConnectForm';
 import { LinkAppPanel } from '../components/LinkAppPanel';
+import { countLooks, describeLooks, useLooks } from '../components/Looks';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { inputCls } from '../ui/Input';
@@ -125,12 +126,16 @@ export function SettingsPage({ version }: { version: string }) {
         )}
       </Section>
 
+      <Section title="Faces and previews" sub="Every film is gone through once, to know who is on the screen and to make the small pictures for skipping. At any hour, but only while nobody is watching.">
+        <Looks />
+      </Section>
+
       <Section title="Your taste" sub="Your own ratings and reviews settle it when two films answer a mood equally well.">
         <Letterboxd />
       </Section>
 
       <Section title="Spending" sub="Reading films uses Claude and costs money. Everything stops at the limit.">
-        <Line title={`${money(spending?.budget_spent_usd ?? status.spent)} this month`} help={cap ? `Of ${money(cap)}.` : 'No limit set.'} below={cap > 0 && <Bar part={(spending?.budget_spent_usd ?? 0) / cap} />}>
+        <Line title={`${money(spending?.budget_spent_usd ?? status.spent)} this month`} help={cap ? `Of ${money(cap)}.` : 'No limit set.'} below={cap > 0 && <Bar limit part={(spending?.budget_spent_usd ?? 0) / cap} />}>
           {spending && <Limit value={cap} onSave={(v) => api.settings.saveSpending({ monthly_budget_usd: v }).then(async (s) => { setSpending(s); await refresh(); say('Limit saved'); }).catch(fail)} />}
         </Line>
       </Section>
@@ -236,10 +241,32 @@ function Line({ title, help, children, below }: { title: string; help?: string; 
   );
 }
 
-function Bar({ part }: { part: number }) {
+function Looks() {
+  const { films } = useApp();
+  const looks = useLooks(4);
+  if (!looks) return <Blank className="h-24 w-full" />;
+  const now = describeLooks(looks, films);
+  const { people, previews, total } = looks.films;
+  return (
+    <>
+      <div role="status">
+        <Line title={now.title} help={now.help} />
+      </div>
+      {looks.isLearning && (
+        <>
+          <Line title={`Who is on the screen: ${people.ready} of ${plural(total, 'film')}`} help={countLooks(looks.films, looks.episodes, 'people')} below={<Bar part={people.ready / Math.max(1, total)} />} />
+          <Line title={`Small pictures: ${previews.ready} of ${plural(total, 'film')}`} help={countLooks(looks.films, looks.episodes, 'previews')} below={<Bar part={previews.ready / Math.max(1, total)} />} />
+        </>
+      )}
+    </>
+  );
+}
+
+// `limit`: reaching the end is bad news.
+function Bar({ part, limit }: { part: number; limit?: boolean }) {
   return (
     <span aria-hidden className="block h-2 overflow-hidden rounded-sm bg-canvas-2">
-      <i className={cn('block h-full rounded-sm', part >= 0.95 ? 'bg-bad' : 'bg-ink')} style={{ width: `${Math.min(100, part * 100)}%` }} />
+      <i className={cn('block h-full rounded-sm', limit && part >= 0.95 ? 'bg-bad' : 'bg-ink')} style={{ width: `${Math.min(100, part * 100)}%` }} />
     </span>
   );
 }

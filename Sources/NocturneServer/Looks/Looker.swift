@@ -8,7 +8,7 @@ struct Findings: Sendable {
     struct Backdrop: Decodable, Sendable { let focus: Double; let top: Double }
     struct Logo: Decodable, Sendable { let part: [Double]; let style: ClientPictures.Style }
     struct Wall: Decodable, Sendable { let shade: Double; let style: ClientPictures.Style? }
-    struct Film: Decodable, Sendable { let line: Data?; let area: [Double]? }
+    struct Film: Decodable, Sendable { let line: Data? }
     struct Pictures: Decodable, Sendable {
         struct Found: Decodable, Sendable { let poster: Poster?; let backdrop: Backdrop?; let logo: Logo?; let wall: Wall? }
         let found: Found
@@ -69,8 +69,7 @@ protocol Looker: Sendable {
     /// `middle`: of whoever stands out in the wide picture, when that is known from a cut-out.
     func pictures(_ want: [Look.Part], _ pictures: [Look.Part: Data], shape: Double, middle: Double?) async throws -> Findings.Pictures
     func film(_ file: Seen.File) async throws -> Findings.Film
-    /// - Parameter area: the part of its picture without black bars, if that is known.
-    func keys(_ file: Seen.File, area: [Double]?) async throws -> Findings.Keys
+    func keys(_ file: Seen.File) async throws -> Findings.Keys
     func people(faces: Data, cast: [Findings.Face]) async throws -> Findings.People
     /// - Parameter known: of this film, from `people`.
     func look(at picture: Data, known: Data) async throws -> Findings.InPicture
@@ -101,9 +100,9 @@ struct HTTPLooker: Looker {
         return try JSONDecoder().decode(Findings.Film.self, from: try await send("film", try JSONEncoder().encode(question), within: .minutes(60)))
     }
 
-    func keys(_ file: Seen.File, area: [Double]?) async throws -> Findings.Keys {
-        struct Question: Encodable { let path: String; let size: Int64; let seconds: Double; let area: [Double]? }
-        let question = Question(path: file.path, size: file.size, seconds: Double(file.ticks) / 10_000_000, area: area)
+    func keys(_ file: Seen.File) async throws -> Findings.Keys {
+        struct Question: Encodable { let path: String; let size: Int64; let seconds: Double }
+        let question = Question(path: file.path, size: file.size, seconds: Double(file.ticks) / 10_000_000)
         return try JSONDecoder().decode(Findings.Keys.self, from: try await send("keys", try JSONEncoder().encode(question), within: .minutes(60), upTo: 128))
     }
 

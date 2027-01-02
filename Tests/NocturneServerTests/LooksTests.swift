@@ -19,9 +19,9 @@ private final class LooksJellyfin: LooksSource, @unchecked Sendable {
         onPicture()
         return Data("\(id) \(part.rawValue)".utf8)
     }
-    func playing() async throws -> Set<String> {
+    func opened() async throws -> Opened {
         guard let watching else { throw LookerError.cannot("Jellyfin is away") }
-        return watching ? ["something"] : []
+        return Opened(playing: watching ? ["something"] : [])
     }
     func begun() async throws -> Set<String> { [] }
     func cast(of ids: [String]?) async throws -> [String: [CastMember]] { [:] }
@@ -31,7 +31,7 @@ private final class LooksJellyfin: LooksSource, @unchecked Sendable {
 private final class FakeLooker: Looker, @unchecked Sendable {
     var parts: Set<Look.Part> = [.logo, .wall, .film]
     var pictures = #"{"found":{"logo":{"part":[0.1,0,0.5,1],"style":"white"},"wall":{"shade":0.7143,"style":"plain"}},"failed":{}}"#
-    var film = Findings.Film(line: Data(repeating: 7, count: 768), area: [0, 0.1281, 1, 0.7438])
+    var film = Findings.Film(line: Data(repeating: 7, count: 768))
     var asked: [String] = [], middles: [Double?] = [], filmTakes = Duration.zero, stopped = 0, heard = 0
     var onFilm: () -> Void = {}, filmFails: (any Error)?
     var isAway = false
@@ -52,7 +52,7 @@ private final class FakeLooker: Looker, @unchecked Sendable {
         if let filmFails { throw filmFails }
         return film
     }
-    func keys(_ file: Seen.File, area: [Double]?) async throws -> Findings.Keys { throw Away() }
+    func keys(_ file: Seen.File) async throws -> Findings.Keys { throw Away() }
     func people(faces: Data, cast: [Findings.Face]) async throws -> Findings.People { throw Away() }
     func look(at picture: Data, known: Data) async throws -> Findings.InPicture { throw Away() }
     func goOn() async throws { heard += 1 }
@@ -92,7 +92,7 @@ private final class FakeLooker: Looker, @unchecked Sendable {
             #expect(a["logo"]?["picture"] as? String == "l1" && a["logo"]?["style"] as? String == "white" && a["logo"]?["part"] as? [Double] == [0.1, 0, 0.5, 1])
             #expect(a["wall"]?["backdrop"] as? String == "b1" && a["wall"]?["logo"] as? String == "l1" && a["wall"]?["shade"] as? Double == 0.7143)
             #expect(a["film"]?["source"] as? String == "a" && a["film"]?["size"] as? Int == 10 && a["film"]?["ticks"] as? Int == 600_000_000)
-            #expect(a["film"]?["area"] as? [Double] == [0, 0.1281, 1, 0.7438])
+            #expect(a["film"]?.keys.sorted() == ["line", "size", "source", "ticks"])
             #expect(a["film"]?["line"] as? String == ClientPictures.tag(Data(repeating: 7, count: 768)))
             // Nobody can do these yet, so they are missing.
             #expect(a["poster"] == nil && a["backdrop"] == nil)
@@ -278,7 +278,7 @@ private final class FakeLooker: Looker, @unchecked Sendable {
     @Test func aFilmThatSaysNothingIsLeftOut() async throws {
         try await with { fluent, jellyfin, looker, job in
             jellyfin.items = ["a": film("a", backdrop: nil)]
-            looker.film = .init(line: nil, area: nil)
+            looker.film = .init(line: nil)
             await job.readLibrary()
             await finish(job)
             do { let now = try await sent(fluent); #expect(now.isEmpty) }
@@ -300,6 +300,36 @@ private final class FakeLooker: Looker, @unchecked Sendable {
             do { let tag = try await etag(); #expect(tag == first) }
             await finish(job)
             do { let tag = try await etag(); #expect(tag != first) }
+        }
+    }
+
+    /// What an older version found about black bars goes, and nothing else. An app that has the old answer gets the new one.
+    @Test func blackBarsAreForgottenAndNothingIsDoneAgain() async throws {
+        struct Former: Encodable { let items: [String: [String: FormerFilm]] }
+        struct FormerFilm: Codable { let source: String, size: Int64, ticks: Int64, area: [Double]?, line: String? }
+        try await with { fluent, jellyfin, looker, job in
+            looker.parts = [.film]
+            jellyfin.items = ["a": film("a"), "b": film("b"), "c": film("c")]
+            await job.readLibrary()
+            await finish(job)
+            let db = fluent.db(), before = try #require(try await Look.find("b film", on: db)).foundJson
+            func former(_ area: [Double]?) -> FormerFilm { FormerFilm(source: "a", size: 10, ticks: 600_000_000, area: area, line: ClientPictures.tag(Data(repeating: 7, count: 768))) }
+            for (id, area) in [("a", [0, 0.1281, 1, 0.7438]), ("c", [0, 0, 1, 1])] {
+                let row = try #require(try await Look.find("\(id) film", on: db))
+                row.foundJson = try LibraryItem.json(former(area))
+                try await row.save(on: db)
+            }
+            let old = try FinishedAnswer(Former(items: ["a": ["film": former([0, 0.1281, 1, 0.7438])]]))
+            try await ForgetBlackBars().prepare(on: db)
+            let rows = try await Look.query(on: db).all()
+            #expect(rows.count == 3 && rows.allSatisfy { $0.line?.count == 768 && $0.foundJson?.contains("area") == false })
+            #expect(rows.first { $0.id == "a film" }?.foundJson == (try LibraryItem.json(former(nil))) && rows.first { $0.id == "b film" }?.foundJson == before)
+            let now = try FinishedAnswer(await ClientPictures(db)).response(knownTag: old.tag)
+            #expect(now.status == .ok && now.headers[.eTag] != old.tag)
+            looker.asked = []
+            await job.readLibrary()
+            await finish(job)
+            #expect(looker.asked.isEmpty)
         }
     }
 

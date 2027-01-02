@@ -24,6 +24,12 @@ actor LooksJob {
     private var isStale = true, nextLook = Date.distantPast
     private var isReading = false, readAgain = false
     private var maker = ""
+    /// What the looker said it can do. Nil: not asked yet.
+    private(set) var possible: Set<Look.Part>?
+    private(set) var doing: Doing
+    /// Goes up with everything that is written down, so that it is counted again.
+    var changes = 0
+    var counted: (changes: Int, at: Date, films: LooksCount, episodes: LooksCount)?
     /// Films with another cast than the one they were learned with.
     var recast: Set<String> = []
     var castsCompared = Date.distantPast
@@ -40,6 +46,7 @@ actor LooksJob {
         self.pause = pause
         self.logger = logger
         self.now = now
+        doing = Doing(.starting, since: now())
     }
 
     /// For as long as the server runs.
@@ -61,6 +68,9 @@ actor LooksJob {
             do {
                 try await LibraryItem.replace(with: try await source().seen(only: nil), on: fluent.db())
                 isStale = true
+                changes += 1
+                // There may be something new. Until that is known, it isn't true that nothing is left to do.
+                if doing.state == .idle { say(.starting) }
             } catch {
                 logger.warning("Jellyfin's pictures and files could not be read: \(error)")
             }
@@ -70,28 +80,35 @@ actor LooksJob {
     func step() async -> Step {
         do {
             if isStale || now() >= nextLook {
-                let looker = try await looker.can()
+                guard let looker = try? await looker.can() else { throw NotNow(why: .looker) }
                 maker = looker.maker
+                possible = looker.parts
                 isStale = false
                 nextLook = now().addingTimeInterval(Self.hour / 4)
                 try await sweep()
                 queue = try await due(looker.parts)
             }
-            let isTimeToCompare = learning != .off && (learning != .night || Learning.isNight(now(), .current)) && now().timeIntervalSince(castsCompared) > 20 * Self.hour
-            guard isTimeToCompare || !queue.isEmpty else { return .idle }
-            guard try await !source().isAnybodyWatching() else { return .waiting }
+            let isTimeToCompare = learning != .off && now().timeIntervalSince(castsCompared) > 20 * Self.hour
+            guard isTimeToCompare || !queue.isEmpty else {
+                say(.idle)
+                return .idle
+            }
+            try await Self.nobodyWatches(source())
             if isTimeToCompare {
-                try await compareCasts()
+                say(.working, on: .init(id: nil, kind: nil, part: .casts))
+                do { try await compareCasts() } catch {
+                    logger.warning("the casts could not be compared: \(error)")
+                    throw NotNow(why: .jellyfin)
+                }
                 isStale = true
                 return .did
             }
             let work = queue[0]
-            // The night may be over by now.
-            let isLearning = work.parts == [.keys] || work.parts == [.people]
-            guard let seen = try await seen(work.id), !isLearning || learning.allows(work.id, seen, at: now()) else {
+            guard let seen = try await seen(work.id) else {
                 queue.removeAll { $0 == work }
                 return .did
             }
+            say(.working, on: .init(id: work.id, kind: seen.kind, part: .init(work.parts)))
             do {
                 switch work.parts {
                 case [.film]: try await film(work, seen)
@@ -103,7 +120,9 @@ actor LooksJob {
                 if learning != .off && Self.long.contains(work.parts[0]) { isStale = true }
             } catch LookerError.notNow(let why) {
                 logger.info("later: \(why)")
-                return .waiting
+                throw NotNow(why: .busy)
+            } catch let notNow as NotNow {
+                throw notNow
             } catch where Task.isCancelled {
                 // The server is being stopped. That says nothing about the film.
                 return .waiting
@@ -117,10 +136,27 @@ actor LooksJob {
             }
             queue.removeAll { $0 == work }
             return .did
+        } catch let notNow as NotNow {
+            say(.waiting, why: notNow.why, until: notNow.until)
+            return .waiting
         } catch {
-            logger.debug("not now: \(error)")
+            if doing.why != .trouble { logger.warning("not now: \(error)") }
+            say(.waiting, why: .trouble)
             return .waiting
         }
+    }
+
+    private func say(_ state: Doing.State, on work: Doing.Work? = nil, why: Doing.Why? = nil, until: Date? = nil) {
+        let isTheSame = (state, work, why) == (doing.state, doing.work, doing.why)
+        if !isTheSame, let why { logger.info("waiting: \(why.rawValue)") }
+        doing = Doing(state, work: work, why: why, until: until, since: isTheSame ? doing.since : now())
+    }
+
+    /// Throws when somebody watches, when a film is paused, and when that can't be found out.
+    private static func nobodyWatches(_ source: any LooksSource) async throws {
+        guard let opened = try? await source.opened() else { throw NotNow(why: .jellyfin) }
+        guard opened.playing.isEmpty else { throw NotNow(why: .playing) }
+        guard opened.paused.isEmpty else { throw NotNow(why: .paused, until: opened.until) }
     }
 
     // MARK: - What there is to do
@@ -141,12 +177,14 @@ actor LooksJob {
         }
     }
 
+    func done(_ possible: Set<Look.Part>) async throws -> Done {
+        let looks = try await Look.query(on: fluent.db()).field(\.$id).field(\.$origin).field(\.$foundJson).field(\.$againAt).all()
+        return Done(looks: Dictionary(uniqueKeysWithValues: looks.map { ($0.id ?? "", $0) }), possible: possible, now: now())
+    }
+
     /// Pictures first, they take a second, then the films, then what takes longest. Of each the newest first.
     private func due(_ possible: Set<Look.Part>) async throws -> [Work] {
-        let db = fluent.db()
-        let looks = try await Look.query(on: db).field(\.$id).field(\.$origin).field(\.$foundJson).field(\.$againAt).all()
-        let done = Done(looks: Dictionary(uniqueKeysWithValues: looks.map { ($0.id ?? "", $0) }), possible: possible, now: now())
-        let items = try await LibraryItem.all(on: db).sorted { ($0.value.added, $0.key) > ($1.value.added, $1.key) }
+        let done = try await done(possible), items = try await LibraryItem.all(on: fluent.db()).sorted { ($0.value.added, $0.key) > ($1.value.added, $1.key) }
         let pictures = items.compactMap { id, seen in
             let parts = Look.Part.allCases.filter { !Self.long.contains($0) && done.isDue(id, seen, $0) }
             return parts.isEmpty ? nil : Work(id: id, parts: parts)
@@ -200,11 +238,10 @@ actor LooksJob {
         guard let file = seen.file else { return }
         let looker = looker, began = ContinuousClock.now
         let found = try await whileNobodyWatches { try await looker.film(file) }
-        guard found.line.map({ $0.count == 768 }) ?? true, found.area.map(Findings.isPart) ?? true else { throw LookerError.cannot("no sensible answer") }
-        let area = found.area.map { $0 == [0, 0, 1, 1] ? "no bars" : "bars" } ?? "bars unknown"
-        logger.info("[\(work.id)] film done in \(minutes(since: began)) min, \(area)")
+        guard found.line.map({ $0.count == 768 }) ?? true else { throw LookerError.cannot("no sensible answer") }
+        logger.info("[\(work.id)] the colours in \(minutes(since: began)) min")
         guard try await isStillThere(work, seen) else { return }
-        let result = ClientPictures.Film(source: file.source, size: file.size, ticks: file.ticks, area: found.area, line: found.line.map(ClientPictures.tag))
+        let result = ClientPictures.Film(source: file.source, size: file.size, ticks: file.ticks, line: found.line.map(ClientPictures.tag))
         try await save(work.id, .film, seen, result, line: found.line)
     }
 
@@ -213,13 +250,13 @@ actor LooksJob {
         let source = source(), looker = looker, pause = pause
         return try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask(operation: work)
-            // Every few seconds: is still nobody watching? Not knowing counts as yes.
+            // Every few seconds: is still nobody watching?
             group.addTask {
                 while true {
                     try await Task.sleep(for: pause)
-                    guard (try? await source.isAnybodyWatching()) == false else {
+                    do { try await Self.nobodyWatches(source) } catch {
                         await looker.stop()
-                        throw LookerError.notNow("somebody watches")
+                        throw error
                     }
                     try? await looker.goOn()
                 }
@@ -270,5 +307,6 @@ actor LooksJob {
         look.origin = origin
         try change(look)
         try await look.save(on: fluent.db())
+        changes += 1
     }
 }

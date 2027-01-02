@@ -7,6 +7,7 @@ import type {
   FilmDetail,
   JellyfinConnectResult,
   JellyfinTestResult,
+  LooksStatus,
   Mood,
   MoodDetail,
   MoodStatus,
@@ -117,6 +118,10 @@ export const api = {
     goBack: () => post<MoodStatus>('/admin/moods/go-back'),
     taste: () => get<Taste>('/admin/moods/taste'),
     follow: (letterboxd: string) => post<Taste>('/admin/moods/taste', { letterboxd }),
+  },
+  // Who is in the films and their small pictures: what is being done, and how much is ready.
+  looks: {
+    status: () => get<LooksStatus>('/admin/looks/status'),
   },
   settings: {
     info: () => get<SettingsInfo>('/settings/info'),

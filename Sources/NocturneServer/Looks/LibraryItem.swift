@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import FluentSQL
 
 /// A film, show, season or episode as Jellyfin describes it now: which pictures it has and which file.
 struct Seen: Codable, Equatable, Sendable {
@@ -111,4 +112,15 @@ struct CreateLooks: AsyncMigration {
         try await database.schema(Look.schema).delete()
         try await database.schema(LibraryItem.schema).delete()
     }
+}
+
+/// Until v2027.01.0 a film also had `area`, the part of its picture without black bars. Everything else about it stays.
+struct ForgetBlackBars: AsyncMigration {
+    func prepare(on database: Database) async throws {
+        guard let sql = database as? SQLDatabase else { return }
+        try await sql.raw("UPDATE looks SET found_json = json_remove(found_json, '$.area') WHERE id LIKE '% film' AND found_json LIKE '%\"area\"%'").run()
+    }
+
+    /// An older version reads what there is now as well.
+    func revert(on database: Database) async throws {}
 }

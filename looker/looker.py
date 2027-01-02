@@ -4,8 +4,8 @@ What it has to remember, the server keeps for it and sends along again. Bytes ar
 GET  /          {"maker": ..., "can": [parts]}
 POST /pictures  {"want": [parts], "shape": width by height, "middle": of who stands out or null, "poster"|"backdrop"|"logo": base64}
                 -> {"found": {part: fields}, "failed": {part: why}}
-POST /film      {"path": ..., "size": bytes, "seconds": length} -> {"line": base64 or null, "area": [...] or null}
-POST /keys      {"path", "size", "seconds", "area"} -> the faces of a film and small pictures of it, see keys_job.py
+POST /film      {"path": ..., "size": bytes, "seconds": length} -> {"line": base64 or null}, the colours of a film
+POST /keys      {"path", "size", "seconds"} -> the faces of a film and small pictures of it, see keys_job.py
 POST /people    {"faces", "cast"} -> who they are, see people_job.py
 POST /go-on     without one every few seconds, the film is dropped: the server may be gone, or somebody watches
 POST /stop      drops the film now
@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image
 import film_look, looks, models, people
 
-MAKER, CAN = "looks 3", ["poster", "backdrop", "logo", "wall", "film", "keys", "people"]
+MAKER, CAN = "looks 4", ["poster", "backdrop", "logo", "wall", "film", "keys", "people"]
 PATIENCE = 8                    # seconds without a go-on
 LONGEST = 45 * 60               # for one film
 AT_ONCE = 2.8                   # seconds to say who is in a picture

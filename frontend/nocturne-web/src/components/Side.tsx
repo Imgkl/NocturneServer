@@ -5,6 +5,7 @@ import { money, plural, useApp } from '../lib/app';
 import { cn } from '../lib/cn';
 import { href, type Route } from '../lib/route';
 import { Button } from '../ui/Button';
+import { useLooksFoot } from './Looks';
 import { MoodEditor } from './MoodEditor';
 import { Wordmark } from './Logo';
 import { Frames, Poster } from './Poster';
@@ -72,9 +73,10 @@ function Row({ href, on, count, posters, children }: { href: string; on: boolean
   );
 }
 
-// Only there while something needs the owner: films not read yet, a run going on, or one that stopped.
+// Only there while something goes on or needs the owner.
 function Engine() {
   const { status, askToRun } = useApp();
+  const looks = useLooksFoot();
   const run = status.run;
   const waiting = status.films - status.read;
   if (status.films === 0) return null;
@@ -84,11 +86,7 @@ function Engine() {
     const quick = !!run.moods && run.total <= run.moods.length;
     return (
       <Foot title={quick ? 'Comparing the films again' : 'Reading your films'} text={quick ? 'This takes a minute or two.' : `${Math.round(part * 100)}% done. You can close this page.`}>
-        {!quick && (
-          <span aria-hidden className="mt-3 block h-1 overflow-hidden rounded-sm bg-canvas-2">
-            <i className="block h-full bg-ink transition-[width] duration-700" style={{ width: `${Math.max(2, part * 100)}%` }} />
-          </span>
-        )}
+        {!quick && <Thin part={part} />}
       </Foot>
     );
   }
@@ -108,7 +106,23 @@ function Engine() {
         </Button>
       </Foot>
     );
+  if (looks)
+    return (
+      <a href="#settings" className="block hover:bg-surface">
+        <Foot title={looks.title} text={looks.text}>
+          <Thin part={looks.part} />
+        </Foot>
+      </a>
+    );
   return null;
+}
+
+function Thin({ part }: { part: number }) {
+  return (
+    <span aria-hidden className="mt-3 block h-1 overflow-hidden rounded-sm bg-canvas-2">
+      <i className="block h-full bg-ink transition-[width] duration-700" style={{ width: `${Math.max(2, part * 100)}%` }} />
+    </span>
+  );
 }
 
 function Foot({ title, text, children }: { title: string; text: string; children?: ReactNode }) {

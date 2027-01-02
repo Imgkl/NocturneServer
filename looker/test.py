@@ -4,19 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
-import film_look, keys_job, looker, people
+import keys_job, looker, people
 
 SECONDS = 60
 BARS = "drawbox=0:0:iw:35:black:fill,drawbox=0:ih-35:iw:35:black:fill"
-DARK = "16+(lum(X,Y)-16)/40"
-FILMS = {
-    "bars": BARS,
-    "none": "null",
-    # Open for a few seconds only, like a film that is taller in a few scenes.
-    "once": BARS.replace(":fill", ":fill:enable='not(between(t,30,36))'"),
-    "dark all over": f"geq=lum='{DARK}':cb=128:cr=128,{BARS}",
-    "dark edges": f"geq=lum='if(lt(Y,35)+gt(Y,234),{DARK},lum(X,Y))':cb='cb(X,Y)':cr='cr(X,Y)'",
-}
+FILMS = {"bars": BARS, "none": "null"}
 
 
 def make(folder, name, change):
@@ -61,7 +53,7 @@ def invented(seed=1):
     rows = np.zeros((60, 8), np.float32)
     rows[:, people.PICTURE], rows[:, people.DOWN], rows[:, people.SURE], rows[:, people.SHARP] = pictures, 200, 0.9, 400
     times = np.arange(40) * 5.0 + np.where(np.arange(40) >= 10, 60, 0)        # nothing was looked at for a minute
-    faces = people.Faces(times=times, end=np.float64(270), rows=rows, numbers=lines.astype(np.float16), area=np.array([0, 0.1, 1, 0.8]), high=np.int64(432))
+    faces = people.Faces(times=times, end=np.float64(270), rows=rows, numbers=lines.astype(np.float16), high=np.int64(540))
     return faces, [people.unit(look + dice.normal(size=128) * 0.06).astype(np.float32) for look in looks]
 
 
@@ -82,15 +74,10 @@ with tempfile.TemporaryDirectory() as folder:
 
     code, found = film(films["none"])
     assert code == 200 and len(base64.b64decode(found["line"])) == 768, found
-    with ThreadPoolExecutor(3) as pool:
-        areas = dict(zip(films, pool.map(lambda path: film_look.look(str(path), SECONDS, 480 / 270)["area"], films.values())))
-    print(areas)
-    left, top, width, height = areas["bars"]
-    assert (left, width) == (0, 1) and abs(top - 35 / 270) < 0.005 and abs(height - 200 / 270) < 0.01
-    assert areas["none"] == areas["once"] == areas["dark edges"] == [0, 0, 1, 1], "a piece would be cut off"
-    assert areas["dark all over"] is None, "that was a guess"
+    assert list(found) == ["line"]
 
-    code, found = ask("/keys", {"path": str(films["bars"]), "size": films["bars"].stat().st_size, "seconds": SECONDS, "area": areas["bars"]})
+    # A film with black bars is a film like any other: all of its picture counts.
+    code, found = ask("/keys", {"path": str(films["bars"]), "size": films["bars"].stat().st_size, "seconds": SECONDS})
     strip = found["strip"]
     assert code == 200 and strip == {"width": 480, "height": 270, "across": 5, "down": 6, "times": [0, 10, 20, 30, 40, 50, 59]}, strip
     sheet = np.asarray(Image.open(io.BytesIO(base64.b64decode(found["sheets"][0]))))
@@ -98,14 +85,14 @@ with tempfile.TemporaryDirectory() as folder:
     assert sheet[40:230, 10:470].mean() > 60 and sheet[:30, :480].max() < 12, "with its bars"
     assert sheet[270 + 40:270 + 230, 490:950].mean() > 60 and sheet[270:, 970:].max() == 0, "seven pictures, then nothing"
     faces = people.Faces.unpack(base64.b64decode(found["faces"]))
-    assert len(faces.times) == SECONDS and not len(faces.rows) and abs(int(faces.high) - 960 * 200 / 480) <= 4, faces.high
+    assert len(faces.times) == SECONDS and not len(faces.rows) and int(faces.high) == 540, faces.high
     assert ask("/keys", {"path": str(films["bars"]), "size": 5, "seconds": SECONDS})[0] == 422, "another file than the one asked for"
 
     whole = films["bars"].read_bytes()
     broken = folder / "broken.mkv"
     broken.write_bytes(whole[:len(whole) // 2])
     code, found = film(broken)
-    assert code == 422 or found["area"] is None, "half of it can't be read"
+    assert code == 422 or found["line"] is None, "half of it can't be read"
     assert ask("/keys", {"path": str(broken), "size": broken.stat().st_size, "seconds": SECONDS * 10})[0] == 422, "most of it is missing"
 
 # Many films give their pictures a little out of order. None may be lost, and each keeps its time and its faces.
@@ -138,6 +125,12 @@ both = people.unit(again.numbers[:3].astype(np.float32))                      # 
 assert [known.ids[n] if n >= 0 else None for n in known.names(both, np.zeros(3))].count("first") == 1, "nobody is there twice"
 assert (known.names(people.unit(again.numbers[40:].astype(np.float32)), np.arange(20)) == -1).all(), "a stranger got a name"
 assert people.learn(faces, {})[0].names(both, np.zeros(3)).tolist() == [-1, -1, -1], "a film without a cast"
+
+# What was learned when only a part of the picture was looked at still counts for the whole.
+old = io.BytesIO()
+np.savez(old, ids=known.ids, numbers=known.numbers, area=np.array([0.125, 0.1, 0.75, 0.8]), high=np.int64(576))
+former = people.Known.unpack(old.getvalue())
+assert int(former.high) == 540 and not hasattr(former, "area") and (former.numbers == known.numbers).all(), former.high
 
 still = picture("RGB", (1280, 720), lambda draw: draw.ellipse((300, 100, 800, 700), fill=(200, 160, 140)), "JPEG")
 assert ask("/look", {"picture": still, "known": found["known"]}) == (200, {"people": [], "unnamed": 0})

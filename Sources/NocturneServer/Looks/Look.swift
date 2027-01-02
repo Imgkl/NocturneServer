@@ -76,7 +76,6 @@ struct ClientPictures: Encodable {
         let source: String
         let size: Int64
         let ticks: Int64
-        let area: [Double]?
         /// Tag of the colours, for `clients/lines/{id}?tag=`.
         let line: String?
         /// Tag of who is in it and when, for `clients/people/{id}?tag=`.
@@ -122,11 +121,11 @@ struct ClientPictures: Encodable {
             var item = Item(poster: try found(.poster), backdrop: try found(.backdrop), logo: try found(.logo), wall: try found(.wall), film: try found(.film))
             let people: People? = try found(.people), keys: Keys? = try found(.keys)
             if (people != nil || keys?.strip != nil), let file = seen.file {
-                if item.film == nil { item.film = Film(source: file.source, size: file.size, ticks: file.ticks, area: nil, line: nil) }
+                if item.film == nil { item.film = Film(source: file.source, size: file.size, ticks: file.ticks, line: nil) }
                 item.film?.people = people?.people
                 item.film?.strip = keys?.strip
             }
-            if let film = item.film, film.area == nil && film.line == nil && film.people == nil && film.strip == nil { item.film = nil }
+            if let film = item.film, film.line == nil && film.people == nil && film.strip == nil { item.film = nil }
             if item.poster != nil || item.backdrop != nil || item.logo != nil || item.wall != nil || item.film != nil { items[id] = item }
         }
     }

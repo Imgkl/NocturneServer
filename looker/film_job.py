@@ -4,7 +4,5 @@ import film_file, film_look
 
 asked = json.load(sys.stdin)
 with film_file.Same(asked["path"], asked["size"]):
-    path = asked["path"]
-    found = film_look.look(path, asked["seconds"], film_file.shape(path, film_look.stream(path)[0]))
-line = found["line"]
-print(json.dumps({"line": line and base64.b64encode(line).decode(), "area": found["area"]}))
+    line = film_look.look(asked["path"], asked["seconds"])
+print(json.dumps({"line": line and base64.b64encode(line).decode()}))

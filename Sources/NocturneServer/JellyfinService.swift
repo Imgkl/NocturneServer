@@ -9,6 +9,7 @@ final class JellyfinService: Sendable {
     let userId: String
     let baseURL: String
     let apiKey: String
+    let pauses = Pauses()
     private let deviceId: String
     private let logger = Logger(label: "JellyfinService")
 

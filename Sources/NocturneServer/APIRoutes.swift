@@ -24,6 +24,7 @@ final class APIRoutes: @unchecked Sendable {
   let moodRoutes: MoodRoutes
   let readyAnswers: ReadyAnswers
   let lookAt: LookAt
+  let looksJob: LooksJob?
   let posterCache: PosterCache?
 
   init(
@@ -36,7 +37,8 @@ final class APIRoutes: @unchecked Sendable {
     notesRoutes: NotesRoutes,
     moodRoutes: MoodRoutes,
     readyAnswers: ReadyAnswers,
-    lookAt: LookAt
+    lookAt: LookAt,
+    looksJob: LooksJob?
   ) {
     self.movieService = movieService
     self.config = config
@@ -48,6 +50,7 @@ final class APIRoutes: @unchecked Sendable {
     self.moodRoutes = moodRoutes
     self.readyAnswers = readyAnswers
     self.lookAt = lookAt
+    self.looksJob = looksJob
     self.posterCache = (try? PosterCache(
       dir: config.posterCacheDir,
       maxBytes: config.posterCacheMaxBytes
@@ -308,6 +311,14 @@ final class APIRoutes: @unchecked Sendable {
   // MARK: - Admin Routes
   private func addAdminRoutes(to router: RouterGroup<ServerContext>) {
     let admin = router.group("admin")
+
+    // What is being done to the films just now, or why it waits, and how much of it is ready.
+    admin.get("looks/status") { _, _ in
+      guard let looksJob = self.looksJob else {
+        return try jsonResponse(LooksStatus(doing: nil, isLearning: false, films: LooksCount(), episodes: LooksCount()))
+      }
+      return try jsonResponse(try await looksJob.status())
+    }
 
     // GET /admin/lan-address — best-effort LAN-routable URL the mobile app
     // can hit. The Host header is canonical: it's the exact address the

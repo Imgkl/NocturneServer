@@ -14,12 +14,6 @@ def about(path, index):
                 colours=film.get("color_space"))
 
 
-def shape(path, index):
-    """Width by height as shown. The file itself knows best how wide its dots are."""
-    film = about(path, index)
-    return film["width"] / film["height"] * film["wide"]
-
-
 class Same:
     """with Same(path, size): refuses a file that isn't the one Jellyfin described, and one that changes meanwhile."""
     def __init__(self, path, size):

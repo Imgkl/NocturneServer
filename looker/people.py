@@ -18,7 +18,7 @@ from PIL import Image, ImageOps
 from looks import rounded
 from models import HERE
 
-WIDE = 960                      # a film's picture without its bars, when faces are looked for
+WIDE = 960                      # a film's picture when faces are looked for
 SMALLEST = 32, 40               # a face, across and down
 TOGETHER, NAMED = 0.45, 0.48    # how similar groups are that become one, and a group and a portrait
 FACE, AHEAD = 0.42, 0.05        # a single face and its group, and how far ahead of the next one
@@ -111,12 +111,17 @@ class Packed:
     @classmethod
     def unpack(cls, data):
         with np.load(io.BytesIO(data), allow_pickle=False) as values:
-            return cls(**{name: values[name] for name in cls.fields})
+            own = {name: values[name] for name in cls.fields}
+            if "area" in values:
+                # Until v2027.01.0 faces were only looked for in this part of the picture. The numbers of a face are the same.
+                across, down = values["area"][2:]
+                own["high"] = np.int64(round(own["high"] * across / down / 2) * 2)
+            return cls(**own)
 
 
 class Faces(Packed):
-    """times: of every picture that was looked at. area: the part of it, 0 to 1. high: of that part, WIDE dots across."""
-    fields = "times", "end", "rows", "numbers", "area", "high"
+    """times: of every picture that was looked at. high: of a picture that is WIDE dots across."""
+    fields = "times", "end", "rows", "numbers", "high"
 
     @classmethod
     def unpack(cls, data):
@@ -127,7 +132,7 @@ class Faces(Packed):
 
 class Known(Packed):
     """What a film knows about its people: one line of numbers for each, first those with a name, in the order of ids."""
-    fields = "ids", "numbers", "area", "high"
+    fields = "ids", "numbers", "high"
 
     def names(self, lines, pictures):
         """For every face the place of its name in ids, or -1. A name only once in a picture."""
@@ -200,7 +205,7 @@ def groups(lines, pictures, stop=TOGETHER):
 def learn(faces, cast):
     """cast: {id: numbers of the portrait}. -> Known, and for every face the place of its name in Known.ids, or -1."""
     ids, lines, pictures = list(cast), faces.numbers, faces.rows[:, PICTURE].astype(int)
-    known = Known(ids=np.array([], "U64"), numbers=np.zeros((0, 128), np.float32), area=faces.area, high=faces.high)
+    known = Known(ids=np.array([], "U64"), numbers=np.zeros((0, 128), np.float32), high=faces.high)
     if not ids or not len(lines):
         return known, np.full(len(lines), -1)
     portraits, good = np.array([cast[i] for i in ids], np.float32), clear(faces.rows)
@@ -254,16 +259,12 @@ def spans(times, end, pictures, longest=12, gap=8):
 
 
 def look(data, known, may_go_on=lambda: True, longest=1280):
-    """data: a JPEG of the whole picture, bars and all. None when it took too long."""
+    """data: a JPEG of the whole picture. None when it took too long."""
     picture = opened(data, formats=("JPEG",))
-    high, wide = picture.shape[:2]
-    if max(high, wide) > longest:
+    if max(picture.shape[:2]) > longest:
         raise ValueError("too large")
-    left, top, across, down = (float(v) for v in known.area)
-    x, y = round(left * wide), round(top * high)
-    part = picture[y:max(y + 1, round((top + down) * high)), x:max(x + 1, round((left + across) * wide))]
     size = WIDE, int(known.high)
-    faces = find(cv2.resize(part, size, interpolation=cv2.INTER_AREA if part.shape[1] >= WIDE else cv2.INTER_LINEAR), may_go_on=may_go_on)
+    faces = find(cv2.resize(picture, size, interpolation=cv2.INTER_AREA if picture.shape[1] >= WIDE else cv2.INTER_LINEAR), may_go_on=may_go_on)
     if faces is None:
         return None
     rows, lines = faces
@@ -273,6 +274,5 @@ def look(data, known, may_go_on=lambda: True, longest=1280):
             continue
         x0, y0 = max(0, row[LEFT] / size[0]), max(0, row[TOP] / size[1])
         x1, y1 = min(1, (row[LEFT] + row[ACROSS]) / size[0]), min(1, (row[TOP] + row[DOWN]) / size[1])
-        out.append({"id": str(known.ids[name]),
-                    "box": rounded((left + x0 * across, top + y0 * down, (x1 - x0) * across, (y1 - y0) * down))})
+        out.append({"id": str(known.ids[name]), "box": rounded((x0, y0, x1 - x0, y1 - y0))})
     return {"people": out, "unnamed": int((names < 0).sum())}

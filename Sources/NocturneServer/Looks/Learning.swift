@@ -4,28 +4,26 @@ import Foundation
 /// When the long work on a film may be done: a whole pass over it, for who is in it and for its small pictures.
 enum Learning: Equatable, Sendable {
     case off
-    /// From one to seven, and at any hour for a film that has just come.
-    case night
-    /// Only these, at any hour.
+    /// Whenever nobody watches.
+    case on
+    /// Only these.
     case only(Set<String>)
 
-    /// - Parameter setting: "off", "night", or ids with commas between them.
+    /// - Parameter setting: "off", "on", or ids with commas between them. "night" was there before "on" and means the same now.
     init(_ setting: String?) {
         switch setting?.trimmingCharacters(in: .whitespaces).lowercased() {
         case nil, "", "off": self = .off
-        case "night": self = .night
+        case "on", "night": self = .on
         case let ids?: self = .only(Set(ids.split(separator: ",").map { jellyfinId($0.trimmingCharacters(in: .whitespaces)) }))
         }
     }
 
-    static func isNight(_ now: Date, _ calendar: Calendar) -> Bool { (1..<7).contains(calendar.component(.hour, from: now)) }
-
-    func allows(_ id: String, _ seen: Seen, at now: Date, calendar: Calendar = .current) -> Bool {
+    func allows(_ id: String, _ seen: Seen) -> Bool {
         guard seen.origin(of: .keys) != nil else { return false }
         switch self {
         case .off: return false
         case .only(let ids): return ids.contains(id)
-        case .night: return Self.isNight(now, calendar) || Self.isNew(seen, at: now)
+        case .on: return true
         }
     }
 
@@ -52,10 +50,9 @@ extension LooksJob {
     /// The quick part first, then what is new, what somebody has begun, the other films, the other episodes. Of each the newest first.
     func toLearn(_ items: [(key: String, value: Seen)], _ done: Done) async -> [Work] {
         guard learning != .off else { return [] }
-        let allowed = items.filter { learning.allows($0.key, $0.value, at: done.now) }
+        let allowed = items.filter { learning.allows($0.key, $0.value) }
         let people = allowed.filter { id, seen in done.look(id, seen, .keys)?.foundJson != nil && (done.isDue(id, seen, .people) || recast.contains(id)) }
-        // Where the black bars are has to be known, or that it can't be known.
-        let keys = allowed.filter { id, seen in done.look(id, seen, .film) != nil && done.isDue(id, seen, .keys) }
+        let keys = allowed.filter { id, seen in done.isDue(id, seen, .keys) }
         // Not knowing what was begun only changes the order.
         let begun = keys.isEmpty ? [] : (try? await source().begun()) ?? []
         let places = Dictionary(grouping: keys) { id, seen in
@@ -69,8 +66,7 @@ extension LooksJob {
     func keys(_ work: Work, _ seen: Seen) async throws {
         guard let file = seen.file else { return }
         let looker = looker, began = ContinuousClock.now
-        let area = try await ClientPictures.look(work.id, .film, on: fluent.db())?.found(ClientPictures.Film.self)?.area
-        let found = try await whileNobodyWatches { try await looker.keys(file, area: area) }
+        let found = try await whileNobodyWatches { try await looker.keys(file) }
         guard found.isSensible else { throw LookerError.cannot("no sensible answer") }
         logger.info("[\(work.id)] \(found.strip?.times.count ?? 0) small pictures and the faces in \(minutes(since: began)) min")
         guard try await isStillThere(work, seen) else { return }
@@ -87,6 +83,7 @@ extension LooksJob {
         guard let keys = try await ClientPictures.look(id, .keys, on: fluent.db()), let faces = try keys.found(ClientPictures.Keys.self).flatMap({ files.readFaces(id, $0.faces) }) else {
             logger.warning("[\(id)] the faces are gone, so the film is gone through again")
             try await Look.find(Look.key(id, .keys), on: fluent.db())?.delete(on: fluent.db())
+            changes += 1
             return
         }
         let cast = try await source.cast(of: [id])[id] ?? []
@@ -125,7 +122,7 @@ extension LooksJob {
         logger.info("[\(id)] \(people.people.filter { !$0.seen.isEmpty }.count) of \(people.people.count) people found in \(minutes(since: began)) min")
     }
 
-    /// Jellyfin says nothing when somebody gets a picture or another part. So once a night everybody is compared.
+    /// Jellyfin says nothing when somebody gets a picture or another part. So about once a day everybody is compared.
     func compareCasts() async throws {
         let only: [String]? = if case .only(let ids) = learning { ids.sorted() } else { nil }
         // Should it fail, once more in an hour.
